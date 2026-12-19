@@ -83,8 +83,8 @@ import com.shanchi.assistant.core.model.WakeWordModelMode
 import com.shanchi.assistant.core.permissions.PermissionStatus
 import com.shanchi.assistant.service.AssistantBubbleController
 import com.shanchi.assistant.service.BubbleMode
-import com.shanchi.assistant.service.CorgiBubbleView
 import com.shanchi.assistant.service.GeminiSiriBubbleView
+import com.shanchi.assistant.service.MascotBubbleView
 import com.shanchi.assistant.ui.permissions.PermissionsChecklistCard
 import com.shanchi.assistant.ui.theme.ShanchiColors
 import com.shanchi.assistant.voice.SpeechServiceInfo
@@ -444,8 +444,8 @@ fun SettingsScreen(
                                 SettingsSectionCard {
                                     SettingSwitchRow(
                                         title = "Bong bóng nổi",
-                                        subtitle = if (bubbleStyle == BubbleStyle.CORGI) {
-                                            "Trợ lý Corgi sống động điều khiển nhanh trên mọi ứng dụng"
+                                        subtitle = if (bubbleStyle != BubbleStyle.SIRI_ORB) {
+                                            "Trợ lý ${bubbleStyle.label} điều khiển nhanh trên mọi ứng dụng"
                                         } else {
                                             "Quả cầu điều khiển nhanh trên mọi ứng dụng"
                                         },
@@ -1489,10 +1489,10 @@ private fun BubbleStylePreviewCard(
                     border = BorderStroke(1.dp, ShanchiColors.BorderSoft),
                     modifier = Modifier.size(84.dp)
                 ) {
-                    if (selectedStyle == BubbleStyle.CORGI) {
+                    if (selectedStyle != BubbleStyle.SIRI_ORB) {
                         AndroidView(
                             factory = { ctx ->
-                                CorgiBubbleView(ctx).apply {
+                                MascotBubbleView(ctx, selectedStyle).apply {
                                     setBubbleMode(previewMode)
                                     setOnClickListener { triggerHappyReaction() }
                                     activeBubbleView = this
@@ -1500,8 +1500,10 @@ private fun BubbleStylePreviewCard(
                             },
                             update = { view ->
                                 activeBubbleView = view
+                                view.setMascotStyle(selectedStyle)
                                 view.setBubbleMode(previewMode)
                             },
+                            onRelease = { it.stopAnimation() },
                             modifier = Modifier.fillMaxSize()
                         )
                     } else {
@@ -1516,6 +1518,7 @@ private fun BubbleStylePreviewCard(
                                 activeBubbleView = view
                                 view.setBubbleMode(previewMode)
                             },
+                            onRelease = { it.stopAnimation() },
                             modifier = Modifier.fillMaxSize()
                         )
                     }
@@ -1531,8 +1534,8 @@ private fun BubbleStylePreviewCard(
                         color = ShanchiColors.TextPrimary
                     )
                     Text(
-                        text = if (selectedStyle == BubbleStyle.CORGI) {
-                            "Chạm vào Corgi để xem biểu cảm vui nhộn"
+                        text = if (selectedStyle != BubbleStyle.SIRI_ORB) {
+                            "Chạm vào ${selectedStyle.label} để xem biểu cảm vui nhộn"
                         } else {
                             "Quả cầu ánh sáng đa sắc"
                         },

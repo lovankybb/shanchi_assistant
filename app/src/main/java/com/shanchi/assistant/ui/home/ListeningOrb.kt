@@ -41,8 +41,8 @@ import com.shanchi.assistant.core.model.AssistantState
 import com.shanchi.assistant.core.model.BubbleStyle
 import com.shanchi.assistant.service.AssistantBubbleController
 import com.shanchi.assistant.service.BubbleMode
-import com.shanchi.assistant.service.CorgiBubbleView
 import com.shanchi.assistant.service.GeminiSiriBubbleView
+import com.shanchi.assistant.service.MascotBubbleView
 import com.shanchi.assistant.ui.theme.ShanchiColors
 import kotlin.math.PI
 import kotlin.math.sin
@@ -109,10 +109,10 @@ fun ListeningOrb(
                     }
                 )
         ) {
-            if (bubbleStyle == BubbleStyle.CORGI) {
+            if (bubbleStyle != BubbleStyle.SIRI_ORB) {
                 AndroidView(
                     factory = { ctx ->
-                        CorgiBubbleView(ctx).apply {
+                        MascotBubbleView(ctx, bubbleStyle).apply {
                             setBubbleMode(bubbleMode)
                             setAudioLevel(smoothLevel)
                             activeBubble = this
@@ -120,6 +120,7 @@ fun ListeningOrb(
                     },
                     update = { view ->
                         activeBubble = view
+                        view.setMascotStyle(bubbleStyle)
                         view.setBubbleMode(bubbleMode)
                         view.setAudioLevel(smoothLevel)
                     },

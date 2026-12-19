@@ -40,6 +40,9 @@ enum class WakeWordModelMode(val label: String) {
 
 enum class BubbleStyle(val label: String) {
     CORGI("Corgi sống động"),
+    PENGUIN("Chim cánh cụt"),
+    RABBIT("Thỏ bông"),
+    IGUANA("Kỳ nhông hồng"),
     SIRI_ORB("Quả cầu ánh sáng")
 }
 

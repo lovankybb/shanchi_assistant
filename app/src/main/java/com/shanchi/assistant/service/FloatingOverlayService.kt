@@ -274,10 +274,11 @@ class FloatingOverlayService : Service() {
     }
 
     private fun createBubbleView(style: BubbleStyle): View {
-        val sizeDp = if (style == BubbleStyle.CORGI) CORGI_BUBBLE_SIZE_DP else ORB_BUBBLE_SIZE_DP
-        val view = when (style) {
-            BubbleStyle.CORGI -> CorgiBubbleView(this)
-            BubbleStyle.SIRI_ORB -> GeminiSiriBubbleView(this)
+        val sizeDp = if (style != BubbleStyle.SIRI_ORB) MASCOT_BUBBLE_SIZE_DP else ORB_BUBBLE_SIZE_DP
+        val view: View = if (style != BubbleStyle.SIRI_ORB) {
+            MascotBubbleView(this, style)
+        } else {
+            GeminiSiriBubbleView(this)
         }
         view.layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp)).apply {
             marginStart = dp(6)
@@ -387,6 +388,16 @@ class FloatingOverlayService : Service() {
 
     private fun applyBubbleStyle(style: BubbleStyle) {
         if (currentBubbleStyle == style && bubbleView != null) return
+        val existing = bubbleView
+        if (currentBubbleStyle != BubbleStyle.SIRI_ORB &&
+            style != BubbleStyle.SIRI_ORB &&
+            existing is MascotBubbleView
+        ) {
+            currentBubbleStyle = style
+            existing.setMascotStyle(style)
+            wakeBubbleVisibility(scheduleFade = latestAssistantState is AssistantState.Idle)
+            return
+        }
         currentBubbleStyle = style
         val container = rootView ?: return
         val params = layoutParams ?: return
@@ -433,8 +444,8 @@ class FloatingOverlayService : Service() {
                 .start()
         }
         if (scheduleFade) {
-            val fadeAlpha = if (currentBubbleStyle == BubbleStyle.CORGI) {
-                CORGI_IDLE_FADE_ALPHA
+            val fadeAlpha = if (currentBubbleStyle != BubbleStyle.SIRI_ORB) {
+                MASCOT_IDLE_FADE_ALPHA
             } else {
                 IDLE_FADE_ALPHA
             }
@@ -535,8 +546,8 @@ class FloatingOverlayService : Service() {
     }
 
     private fun startBubblePulseIfNeeded() {
-        // CorgiBubbleView renders its own grounded bounce & squash physics; external scaling is only for Siri orb.
-        if (currentBubbleStyle == BubbleStyle.CORGI) return
+        // MascotBubbleView renders its own grounded bounce & squash physics; external scaling is only for Siri orb.
+        if (currentBubbleStyle != BubbleStyle.SIRI_ORB) return
         val target = bubbleView ?: return
         if (pulseAnimator?.isRunning == true) return
         pulseAnimator = ObjectAnimator.ofPropertyValuesHolder(
@@ -576,10 +587,10 @@ class FloatingOverlayService : Service() {
         private const val NOTIFICATION_ID = 1001
         private const val INACTIVITY_FADE_DELAY_MS = 5_000L
         private const val IDLE_FADE_ALPHA = 0.05f
-        private const val CORGI_IDLE_FADE_ALPHA = 0.52f
+        private const val MASCOT_IDLE_FADE_ALPHA = 0.52f
         private const val FADE_OUT_DURATION_MS = 450L
         private const val FADE_IN_DURATION_MS = 180L
-        private const val CORGI_BUBBLE_SIZE_DP = 78
+        private const val MASCOT_BUBBLE_SIZE_DP = 78
         private const val ORB_BUBBLE_SIZE_DP = 64
 
         private val _isRunning = MutableStateFlow(false)
