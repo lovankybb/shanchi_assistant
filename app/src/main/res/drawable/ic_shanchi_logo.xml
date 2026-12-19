@@ -1,25 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp"
-    android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
-    <path
-        android:fillColor="#E0EEFF"
-        android:pathData="M54,4a50,50 0 1,0 0,100a50,50 0 1,0 0,-100z" />
-    <path
-        android:fillColor="#4A90F5"
-        android:pathData="M54,28c-6.6,0 -12,5.4 -12,12v14c0,6.6 5.4,12 12,12s12,-5.4 12,-12V40c0,-6.6 -5.4,-12 -12,-12z" />
-    <path
-        android:fillColor="#00000000"
-        android:pathData="M34,54c0,11 9,20 20,20s20,-9 20,-20"
-        android:strokeWidth="6"
-        android:strokeColor="#2563EB"
-        android:strokeLineCap="round" />
-    <path
-        android:fillColor="#00000000"
-        android:pathData="M54,74v10M44,84h20"
-        android:strokeWidth="6"
-        android:strokeColor="#2563EB"
-        android:strokeLineCap="round" />
-</vector>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="oval">
+            <gradient
+                android:type="radial"
+                android:gradientRadius="56dp"
+                android:centerX="0.5"
+                android:centerY="0.48"
+                android:startColor="#F5FAFF"
+                android:endColor="#BAE0FF" />
+        </shape>
+    </item>
+    <item
+        android:drawable="@drawable/corgi_mascot"
+        android:left="14dp"
+        android:right="14dp"
+        android:top="12dp"
+        android:bottom="14dp" />
+</layer-list>

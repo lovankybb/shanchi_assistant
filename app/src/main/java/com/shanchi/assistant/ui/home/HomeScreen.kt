@@ -47,6 +47,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.shanchi.assistant.core.model.AssistantState
+import com.shanchi.assistant.core.model.BubbleStyle
 import com.shanchi.assistant.core.model.ConversationEntry
 import com.shanchi.assistant.ui.theme.ShanchiColors
 import com.shanchi.assistant.voice.wakeword.WakeWordController
@@ -57,6 +58,7 @@ fun HomeScreen(
     history: List<ConversationEntry>,
     wakeWordState: WakeWordController.WakeWordState,
     audioLevel: Float,
+    bubbleStyle: BubbleStyle = BubbleStyle.CORGI,
     ttsError: String? = null,
     onDismissTtsError: () -> Unit = {},
     onVoiceClick: () -> Unit,
@@ -79,6 +81,7 @@ fun HomeScreen(
                 state = assistantState,
                 audioLevel = audioLevel,
                 wakeWordState = wakeWordState,
+                bubbleStyle = bubbleStyle,
                 onVoiceClick = onVoiceClick,
                 onCancelClick = onCancelClick,
                 onConfirmPending = onConfirmPending,
@@ -172,6 +175,7 @@ private fun HeroVoiceSection(
     state: AssistantState,
     audioLevel: Float,
     wakeWordState: WakeWordController.WakeWordState,
+    bubbleStyle: BubbleStyle,
     onVoiceClick: () -> Unit,
     onCancelClick: () -> Unit,
     onConfirmPending: () -> Unit,
@@ -198,7 +202,7 @@ private fun HeroVoiceSection(
         } else {
             "Ra lệnh điều khiển điện thoại bằng giọng nói"
         }
-        is AssistantState.Listening -> "Chạm lại vào vòng tròn khi nói xong"
+        is AssistantState.Listening -> "Chạm lại vào bong bóng khi nói xong"
         is AssistantState.Executing -> state.toolName
         else -> null
     }
@@ -218,6 +222,7 @@ private fun HeroVoiceSection(
             ListeningOrb(
                 state = state,
                 audioLevel = audioLevel,
+                bubbleStyle = bubbleStyle,
                 onClick = onVoiceClick
             )
 

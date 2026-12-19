@@ -258,6 +258,7 @@ class MainActivity : ComponentActivity() {
                                 history = history,
                                 wakeWordState = wakeWordState,
                                 audioLevel = audioLevel,
+                                bubbleStyle = config.bubbleStyle,
                                 ttsError = ttsError,
                                 onDismissTtsError = { container.orchestrator.clearTtsError() },
                                 onVoiceClick = {
