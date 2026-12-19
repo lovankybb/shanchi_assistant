@@ -1,0 +1,131 @@
+package com.shanchi.assistant.voice.wakeword
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class WakePhraseMatcherTest {
+
+    @Test
+    fun parsePhrasesSplitsCommaAndNewlineAndTrims() {
+        val parsed = WakePhraseMatcher.parsePhrases("  người đâu , assistant \n hey shanchi ,\r\n  ,  \n ơi bạn  ")
+        assertEquals(
+            listOf("người đâu", "assistant", "hey shanchi", "ơi bạn"),
+            parsed
+        )
+    }
+
+    @Test
+    fun parsePhrasesReturnsEmptyForBlankInput() {
+        assertEquals(emptyList<String>(), WakePhraseMatcher.parsePhrases(""))
+        assertEquals(emptyList<String>(), WakePhraseMatcher.parsePhrases(" , \n , \r\n "))
+    }
+
+    @Test
+    fun extractJsonTextExtractsTextAndPartialSafely() {
+        assertEquals(
+            "người đâu",
+            WakePhraseMatcher.extractJsonText("""{"text" : "người đâu"}""", "text")
+        )
+        assertEquals(
+            "alo assistant",
+            WakePhraseMatcher.extractJsonText("""{"partial" : "  alo assistant  "}""", "partial")
+        )
+        assertEquals(
+            "",
+            WakePhraseMatcher.extractJsonText("""{"partial" : ""}""", "partial")
+        )
+    }
+
+    @Test
+    fun extractJsonTextHandlesMalformedAndUnexpectedJson() {
+        assertEquals("", WakePhraseMatcher.extractJsonText("", "text"))
+        assertEquals("", WakePhraseMatcher.extractJsonText("   ", "text"))
+        assertEquals("", WakePhraseMatcher.extractJsonText("{not valid json", "text"))
+        assertEquals("", WakePhraseMatcher.extractJsonText("""{"other": "hello"}""", "text"))
+        assertEquals("", WakePhraseMatcher.extractJsonText("""{"text": null}""", "text"))
+        assertEquals("", WakePhraseMatcher.extractJsonText("""{"text": 123}""", "text"))
+        assertEquals("", WakePhraseMatcher.extractJsonText("""{"text": ["a"]}""", "text"))
+        assertEquals("", WakePhraseMatcher.extractJsonText("""["array"]""", "text"))
+    }
+
+    @Test
+    fun matchHypothesisMatchesVietnameseWithAndWithoutDiacritics() {
+        val phrases = listOf("người đâu", "điện thoại ơi")
+
+        assertEquals(
+            "người đâu",
+            WakePhraseMatcher.matchHypothesis("alo người đâu ơi", phrases)
+        )
+        assertEquals(
+            "người đâu",
+            WakePhraseMatcher.matchHypothesis("Alo Nguoi Dau oi", phrases)
+        )
+        assertEquals(
+            "điện thoại ơi",
+            WakePhraseMatcher.matchHypothesis("dien thoai oi mo den pin", phrases)
+        )
+        assertEquals(
+            "người đâu",
+            WakePhraseMatcher.matchHypothesis("NGƯỜI ĐÂU!", phrases)
+        )
+    }
+
+    @Test
+    fun matchHypothesisMatchesWhenConfiguredPhraseLacksDiacritics() {
+        val phrases = listOf("nguoi dau")
+        assertEquals(
+            "nguoi dau",
+            WakePhraseMatcher.matchHypothesis("Alo Người Đâu ơi", phrases)
+        )
+    }
+
+    @Test
+    fun matchHypothesisEnforcesTokenWordBoundaries() {
+        val phrases = listOf("assistant", "người đâu")
+
+        assertEquals("assistant", WakePhraseMatcher.matchHypothesis("hey assistant", phrases))
+        assertEquals("assistant", WakePhraseMatcher.matchHypothesis("Okay, Assistant!", phrases))
+
+        assertNull(WakePhraseMatcher.matchHypothesis("hey assistants", phrases))
+        assertNull(WakePhraseMatcher.matchHypothesis("myassistant is here", phrases))
+        assertNull(WakePhraseMatcher.matchHypothesis("assistantship program", phrases))
+        assertNull(WakePhraseMatcher.matchHypothesis("người đâuvậy", phrases))
+        assertNull(WakePhraseMatcher.matchHypothesis("côngười đâu", phrases))
+    }
+
+    @Test
+    fun matchHypothesisRequiresContiguousOrderedTokens() {
+        val phrases = listOf("người đâu")
+
+        assertNull(WakePhraseMatcher.matchHypothesis("đâu người", phrases))
+        assertNull(WakePhraseMatcher.matchHypothesis("người ở đâu", phrases))
+        assertEquals("người đâu", WakePhraseMatcher.matchHypothesis("người người đâu", phrases))
+        assertEquals("người đâu", WakePhraseMatcher.matchHypothesis("người câu", phrases))
+    }
+
+    @Test
+    fun matchFixedWakePhraseMatchesOptimizedTroLyDauAndHeyAssistant() {
+        assertEquals("trợ lý đâu", WakePhraseMatcher.matchFixedWakePhrase("trợ lý đâu"))
+        assertEquals("trợ lý đâu", WakePhraseMatcher.matchFixedWakePhrase("alo tro ly dau"))
+        assertEquals("hey assistant", WakePhraseMatcher.matchFixedWakePhrase("hey assistant"))
+        assertEquals("hey assistant", WakePhraseMatcher.matchFixedWakePhrase("okay hey assistant!"))
+
+        assertNull(WakePhraseMatcher.matchFixedWakePhrase("trợ lý"))
+        assertNull(WakePhraseMatcher.matchFixedWakePhrase("assistant"))
+        assertNull(WakePhraseMatcher.matchFixedWakePhrase("[unk]"))
+        assertNull(WakePhraseMatcher.matchFixedWakePhrase("xử lý"))
+    }
+
+    @Test
+    fun matchHypothesisSkipsBlankPhrasesAndHandlesEmptyInputs() {
+        assertNull(WakePhraseMatcher.matchHypothesis("", listOf("assistant")))
+        assertNull(WakePhraseMatcher.matchHypothesis("   ", listOf("assistant")))
+        assertNull(WakePhraseMatcher.matchHypothesis("hey assistant", emptyList()))
+        assertNull(WakePhraseMatcher.matchHypothesis("hey assistant", listOf("", "   ", "...")))
+        assertEquals(
+            "assistant",
+            WakePhraseMatcher.matchHypothesis("hey assistant", listOf("  ", "assistant", "người đâu"))
+        )
+    }
+}

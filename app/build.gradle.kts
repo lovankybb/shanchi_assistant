@@ -87,6 +87,12 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.okhttp)
+    implementation(libs.vosk.android)
+    implementation(libs.jna) {
+        artifact {
+            type = "aar"
+        }
+    }
 
     debugImplementation(libs.androidx.compose.ui.tooling)
 

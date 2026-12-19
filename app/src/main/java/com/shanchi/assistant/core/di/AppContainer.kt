@@ -17,6 +17,10 @@ import com.shanchi.assistant.voice.AndroidTextToSpeechEngine
 import com.shanchi.assistant.voice.CloudAudioSttEngine
 import com.shanchi.assistant.voice.HybridSpeechToTextEngine
 import com.shanchi.assistant.voice.SpeechToTextEngine
+import com.shanchi.assistant.voice.wakeword.VoskWakeWordEngine
+import com.shanchi.assistant.voice.wakeword.WakeWordBeepPlayer
+import com.shanchi.assistant.voice.wakeword.WakeWordController
+import com.shanchi.assistant.voice.wakeword.WakeWordModelManager
 
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
@@ -36,7 +40,10 @@ class AppContainer(context: Context) {
 
     val safetyGate = SafetyGate(toolRegistry)
     val localRouter = FastLocalRouter()
-    val systemSttEngine = AndroidSpeechToTextEngine(appContext)
+    val systemSttEngine = AndroidSpeechToTextEngine(
+        context = appContext,
+        configProvider = { settingsRepository.currentConfig() }
+    )
     val cloudSttEngine = CloudAudioSttEngine(
         context = appContext,
         configProvider = { settingsRepository.currentConfig() }
@@ -49,6 +56,13 @@ class AppContainer(context: Context) {
     )
     val ttsEngine = AndroidTextToSpeechEngine(appContext)
 
+    val wakeWordModelManager = WakeWordModelManager(appContext)
+    private val wakeWordBeepPlayer = WakeWordBeepPlayer()
+    private val wakeWordEngine = VoskWakeWordEngine()
+
+    lateinit var wakeWordController: WakeWordController
+        private set
+
     val orchestrator = AssistantOrchestrator(
         settingsRepository = settingsRepository,
         appCatalog = appCatalog,
@@ -57,6 +71,11 @@ class AppContainer(context: Context) {
         safetyGate = safetyGate,
         sttEngine = sttEngine,
         ttsEngine = ttsEngine,
+        beforeStartMic = {
+            if (::wakeWordController.isInitialized) {
+                wakeWordController.pauseAndReleaseMic()
+            }
+        },
         contextSnapshotProvider = {
             val status = PermissionHelper.checkStatus(appContext)
             LlmContext(
@@ -69,4 +88,16 @@ class AppContainer(context: Context) {
             )
         }
     )
+
+    init {
+        wakeWordController = WakeWordController(
+            context = appContext,
+            settingsRepository = settingsRepository,
+            modelManager = wakeWordModelManager,
+            beepPlayer = wakeWordBeepPlayer,
+            engine = wakeWordEngine,
+            assistantState = orchestrator.state,
+            onTriggerCommand = { orchestrator.startVoiceCommandFromWakeWord() }
+        )
+    }
 }

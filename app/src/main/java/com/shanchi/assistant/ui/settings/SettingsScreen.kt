@@ -18,19 +18,24 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -44,13 +49,22 @@ import com.shanchi.assistant.brain.llm.GeminiHttpHelper
 import com.shanchi.assistant.core.model.AssistantConfig
 import com.shanchi.assistant.core.model.LlmProviderType
 import com.shanchi.assistant.core.model.SttMode
+import com.shanchi.assistant.core.model.WakeWordModelMode
 import com.shanchi.assistant.ui.theme.ShanchiColors
+import com.shanchi.assistant.voice.wakeword.ModelInstallState
+import com.shanchi.assistant.voice.wakeword.WakeWordModelLang
 import kotlinx.coroutines.launch
+import java.util.Locale
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     config: AssistantConfig,
+    modelInstallStates: Map<WakeWordModelLang, ModelInstallState>,
+    onDownloadModel: (WakeWordModelLang) -> Unit,
+    onCancelDownload: (WakeWordModelLang) -> Unit,
+    onDeleteModel: (WakeWordModelLang) -> Unit,
     onSave: (AssistantConfig) -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -64,6 +78,12 @@ fun SettingsScreen(
     var sttMode by remember { mutableStateOf(config.sttMode) }
     var ttsEnabled by remember { mutableStateOf(config.ttsEnabled) }
     var preferLocalRouter by remember { mutableStateOf(config.preferLocalRouter) }
+    var wakeWordEnabled by remember { mutableStateOf(config.wakeWordEnabled) }
+    var wakeWordBackgroundEnabled by remember { mutableStateOf(config.wakeWordBackgroundEnabled) }
+    var wakeWordModelMode by remember { mutableStateOf(config.wakeWordModelMode) }
+    var wakeWordBeepEnabled by remember { mutableStateOf(config.wakeWordBeepEnabled) }
+    var commandSilenceTimeoutMs by remember { mutableLongStateOf(config.commandSilenceTimeoutMs) }
+    var commandMaxDurationMs by remember { mutableLongStateOf(config.commandMaxDurationMs) }
     var savedBanner by remember { mutableStateOf(false) }
     var testStatus by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
     var testingApi by remember { mutableStateOf(false) }
@@ -79,6 +99,12 @@ fun SettingsScreen(
         sttMode = config.sttMode
         ttsEnabled = config.ttsEnabled
         preferLocalRouter = config.preferLocalRouter
+        wakeWordEnabled = config.wakeWordEnabled
+        wakeWordBackgroundEnabled = config.wakeWordBackgroundEnabled
+        wakeWordModelMode = config.wakeWordModelMode
+        wakeWordBeepEnabled = config.wakeWordBeepEnabled
+        commandSilenceTimeoutMs = config.commandSilenceTimeoutMs
+        commandMaxDurationMs = config.commandMaxDurationMs
     }
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
@@ -98,6 +124,14 @@ fun SettingsScreen(
         uncheckedThumbColor = ShanchiColors.SkyBlue,
         uncheckedTrackColor = ShanchiColors.SkyBlueMist,
         uncheckedBorderColor = ShanchiColors.BorderSoft
+    )
+
+    val sliderColors = SliderDefaults.colors(
+        thumbColor = ShanchiColors.SkyBlue,
+        activeTrackColor = ShanchiColors.SkyBlue,
+        inactiveTrackColor = ShanchiColors.SkyBlueMist,
+        activeTickColor = Color.White,
+        inactiveTickColor = ShanchiColors.SkyBlueLight
     )
 
     LazyColumn(
@@ -306,6 +340,159 @@ fun SettingsScreen(
         }
 
         item {
+            SettingsCard(title = "Câu đánh thức & Tự động thực thi") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Bật gọi câu đánh thức (Wake Word)",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Switch(
+                        checked = wakeWordEnabled,
+                        onCheckedChange = { wakeWordEnabled = it; savedBanner = false },
+                        colors = switchColors
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Lắng nghe cả khi chạy nền",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Switch(
+                        checked = wakeWordBackgroundEnabled,
+                        onCheckedChange = { wakeWordBackgroundEnabled = it; savedBanner = false },
+                        colors = switchColors
+                    )
+                }
+
+                Text(
+                    text = "Câu đánh thức tối ưu cố định",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = ShanchiColors.TextSecondary
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("Trợ lý đâu", "Hey assistant").forEach { phrase ->
+                        FilterChip(
+                            selected = true,
+                            onClick = {},
+                            label = { Text(phrase, style = MaterialTheme.typography.labelMedium) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = ShanchiColors.SkyBlueMist,
+                                selectedLabelColor = ShanchiColors.SkyBlueDeep
+                            )
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Mô hình nhận diện offline",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = ShanchiColors.TextSecondary
+                )
+                WakeWordModelMode.entries.forEach { option ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        RadioButton(
+                            selected = wakeWordModelMode == option,
+                            colors = radioColors,
+                            onClick = {
+                                wakeWordModelMode = option
+                                savedBanner = false
+                            }
+                        )
+                        Text(option.label, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Quản lý model offline",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = ShanchiColors.TextSecondary
+                )
+                WakeWordModelLang.entries.forEach { lang ->
+                    WakeWordModelRow(
+                        lang = lang,
+                        state = modelInstallStates[lang] ?: ModelInstallState.NotInstalled,
+                        onDownload = { onDownloadModel(lang) },
+                        onCancel = { onCancelDownload(lang) },
+                        onDelete = { onDeleteModel(lang) }
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Phát tiếng \"tít\" khi nhận diện câu đánh thức",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Switch(
+                        checked = wakeWordBeepEnabled,
+                        onCheckedChange = { wakeWordBeepEnabled = it; savedBanner = false },
+                        colors = switchColors
+                    )
+                }
+
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = "Tự gửi lệnh sau khi im lặng: ${
+                            String.format(Locale.US, "%.1f", commandSilenceTimeoutMs / 1000f)
+                        } giây",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ShanchiColors.TextPrimary
+                    )
+                    Slider(
+                        value = commandSilenceTimeoutMs.toFloat(),
+                        onValueChange = { raw ->
+                            commandSilenceTimeoutMs = ((raw / 500f).roundToInt() * 500L)
+                                .coerceIn(1_000L, 4_000L)
+                            savedBanner = false
+                        },
+                        valueRange = 1000f..4000f,
+                        steps = 5,
+                        colors = sliderColors
+                    )
+                }
+
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = "Thời lượng ghi âm tối đa: ${commandMaxDurationMs / 1000} giây",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ShanchiColors.TextPrimary
+                    )
+                    Slider(
+                        value = commandMaxDurationMs.toFloat(),
+                        onValueChange = { raw ->
+                            commandMaxDurationMs = ((raw / 5000f).roundToInt() * 5000L)
+                                .coerceIn(5_000L, 30_000L)
+                            savedBanner = false
+                        },
+                        valueRange = 5000f..30000f,
+                        steps = 4,
+                        colors = sliderColors
+                    )
+                }
+            }
+        }
+
+        item {
             Button(
                 onClick = {
                     onSave(
@@ -319,7 +506,14 @@ fun SettingsScreen(
                             speechLanguage = speechLanguage,
                             sttMode = sttMode,
                             ttsEnabled = ttsEnabled,
-                            preferLocalRouter = preferLocalRouter
+                            preferLocalRouter = preferLocalRouter,
+                            wakeWordEnabled = wakeWordEnabled,
+                            wakeWordBackgroundEnabled = wakeWordBackgroundEnabled,
+                            wakeWordModelMode = wakeWordModelMode,
+                            wakeWordBeepEnabled = wakeWordBeepEnabled,
+                            commandSilenceTimeoutMs = AssistantConfig.clampSilenceTimeoutMs(commandSilenceTimeoutMs),
+                            commandMaxDurationMs = AssistantConfig.clampMaxDurationMs(commandMaxDurationMs),
+                            commandNoSpeechTimeoutMs = config.commandNoSpeechTimeoutMs
                         )
                     )
                     savedBanner = true
@@ -338,6 +532,129 @@ fun SettingsScreen(
                     text = "Đã lưu cài đặt.",
                     style = MaterialTheme.typography.bodySmall,
                     color = ShanchiColors.SkyBlueDeep
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun WakeWordModelRow(
+    lang: WakeWordModelLang,
+    state: ModelInstallState,
+    onDownload: () -> Unit,
+    onCancel: () -> Unit,
+    onDelete: () -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = ShanchiColors.SurfaceSubtle,
+        border = BorderStroke(1.dp, ShanchiColors.BorderSoft)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = lang.label,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = ShanchiColors.TextPrimary
+                    )
+                    Text(
+                        text = lang.sizeLabel,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ShanchiColors.TextSecondary
+                    )
+                }
+
+                when (state) {
+                    ModelInstallState.NotInstalled -> {
+                        OutlinedButton(
+                            onClick = onDownload,
+                            shape = RoundedCornerShape(50),
+                            border = BorderStroke(1.dp, ShanchiColors.BorderSoft),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                        ) {
+                            Text("Tải về", color = ShanchiColors.SkyBlueDeep)
+                        }
+                    }
+                    is ModelInstallState.Downloading -> {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "${state.progressPercent}%",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = ShanchiColors.SkyBlueDeep
+                            )
+                            TextButton(onClick = onCancel) {
+                                Text("Hủy", color = ShanchiColors.TextSecondary)
+                            }
+                        }
+                    }
+                    ModelInstallState.Extracting -> {
+                        Text(
+                            text = "Đang giải nén...",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = ShanchiColors.SkyBlueDeep
+                        )
+                    }
+                    is ModelInstallState.Ready -> {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "Đã sẵn sàng",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = ShanchiColors.SuccessSoft
+                            )
+                            TextButton(onClick = onDelete) {
+                                Text("Xóa", color = ShanchiColors.ErrorSoft)
+                            }
+                        }
+                    }
+                    is ModelInstallState.Error -> {
+                        OutlinedButton(
+                            onClick = onDownload,
+                            shape = RoundedCornerShape(50),
+                            border = BorderStroke(1.dp, ShanchiColors.BorderSoft),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                        ) {
+                            Text("Thử lại", color = ShanchiColors.SkyBlueDeep)
+                        }
+                    }
+                }
+            }
+
+            if (state is ModelInstallState.Downloading) {
+                LinearProgressIndicator(
+                    progress = { state.progressPercent / 100f },
+                    modifier = Modifier.fillMaxWidth(),
+                    color = ShanchiColors.SkyBlue,
+                    trackColor = ShanchiColors.SkyBlueMist
+                )
+            } else if (state is ModelInstallState.Extracting) {
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = ShanchiColors.SkyBlue,
+                    trackColor = ShanchiColors.SkyBlueMist
+                )
+            } else if (state is ModelInstallState.Error) {
+                Text(
+                    text = state.message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ShanchiColors.ErrorSoft
                 )
             }
         }

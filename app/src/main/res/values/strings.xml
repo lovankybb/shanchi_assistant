@@ -9,4 +9,9 @@
     <string name="overlay_notification_title">Shanchi Assistant đang sẵn sàng</string>
     <string name="overlay_notification_text">Chạm bong bóng nổi để ra lệnh bằng giọng nói.</string>
     <string name="action_stop_overlay">Tắt bong bóng</string>
+    <string name="wake_channel_name">Shanchi Lắng nghe rảnh tay</string>
+    <string name="wake_channel_description">Hiển thị khi Shanchi đang chờ câu đánh thức trong nền.</string>
+    <string name="wake_notification_title">Shanchi đang lắng nghe câu đánh thức</string>
+    <string name="wake_notification_text">Hãy nói \"%1$s\" để ra lệnh.</string>
+    <string name="action_stop_wake_word">Tạm dừng nghe</string>
 </resources>

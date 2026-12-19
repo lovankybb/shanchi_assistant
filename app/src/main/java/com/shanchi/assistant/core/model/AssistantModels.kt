@@ -25,6 +25,13 @@ enum class SttMode(val label: String) {
     CLOUD_AUDIO("Thu âm trực tiếp → Cloud STT (Gemini / Whisper)")
 }
 
+enum class WakeWordModelMode(val label: String) {
+    AUTO("Tự động (dùng tất cả model đã tải)"),
+    VIETNAMESE("Chỉ Tiếng Việt (~32 MB)"),
+    ENGLISH("Chỉ English (~40 MB)"),
+    BILINGUAL("Song ngữ Việt + Anh (~72 MB)")
+}
+
 data class ToolCall(
     val toolName: String,
     val args: JsonObject,
@@ -77,10 +84,27 @@ data class AssistantConfig(
     val speechLanguage: String = "vi-VN",
     val sttMode: SttMode = SttMode.AUTO,
     val ttsEnabled: Boolean = true,
-    val preferLocalRouter: Boolean = true
+    val preferLocalRouter: Boolean = true,
+    val wakeWordEnabled: Boolean = false,
+    val wakeWordBackgroundEnabled: Boolean = true,
+    val wakeWordModelMode: WakeWordModelMode = WakeWordModelMode.AUTO,
+    val wakeWordBeepEnabled: Boolean = true,
+    val commandSilenceTimeoutMs: Long = DEFAULT_COMMAND_SILENCE_MS,
+    val commandMaxDurationMs: Long = DEFAULT_COMMAND_MAX_DURATION_MS,
+    val commandNoSpeechTimeoutMs: Long = DEFAULT_COMMAND_NO_SPEECH_MS
 ) {
     companion object {
         const val DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+        const val WAKE_PHRASE_VI = "trợ lý đâu"
+        const val WAKE_PHRASE_EN = "hey assistant"
+        val FIXED_WAKE_PHRASES = listOf(WAKE_PHRASE_VI, WAKE_PHRASE_EN)
+        const val DEFAULT_COMMAND_SILENCE_MS = 1_800L
+        const val DEFAULT_COMMAND_MAX_DURATION_MS = 15_000L
+        const val DEFAULT_COMMAND_NO_SPEECH_MS = 5_000L
+
+        fun clampSilenceTimeoutMs(value: Long): Long = value.coerceIn(1_000L, 4_000L)
+        fun clampMaxDurationMs(value: Long): Long = value.coerceIn(5_000L, 30_000L)
+        fun clampNoSpeechTimeoutMs(value: Long): Long = value.coerceIn(3_000L, 10_000L)
 
         fun normalizeGeminiModel(raw: String?): String {
             val trimmed = raw?.trim().orEmpty()

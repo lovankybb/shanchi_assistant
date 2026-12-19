@@ -47,4 +47,9 @@ class CloudAudioSttParserTest {
         assertTrue(SpeechServiceDiagnostics.isTrustedPackage("com.google.android.googlequicksearchbox"))
         assertFalse(SpeechServiceDiagnostics.isTrustedPackage("com.anthropic.claude"))
     }
+
+    @Test
+    fun definesExpectedNoSpeechTimeoutCode() {
+        assertEquals(-15, CloudAudioSttEngine.NO_SPEECH_TIMEOUT_CODE)
+    }
 }

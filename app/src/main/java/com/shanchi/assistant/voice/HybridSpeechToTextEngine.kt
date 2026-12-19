@@ -6,6 +6,7 @@ import com.shanchi.assistant.core.model.AssistantConfig
 import com.shanchi.assistant.core.model.SttMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -28,6 +29,7 @@ class HybridSpeechToTextEngine(
 
     @Volatile
     private var activeEngine: SpeechToTextEngine = systemEngine
+    private var startJob: Job? = null
 
     init {
         scope.launch {
@@ -63,7 +65,8 @@ class HybridSpeechToTextEngine(
     override fun isAvailable(): Boolean = true
 
     override fun startListening(languageTag: String) {
-        scope.launch {
+        startJob?.cancel()
+        startJob = scope.launch {
             val config = configProvider()
             val selected = selectEngine(config)
             if (selected !== activeEngine) {
@@ -74,7 +77,11 @@ class HybridSpeechToTextEngine(
                 TAG,
                 "STT mode=${config.sttMode} -> using ${selected::class.simpleName} (lang=$languageTag)"
             )
-            activeEngine.startListening(languageTag)
+            if (selected === systemEngine) {
+                systemEngine.startListening(languageTag, config.commandSilenceTimeoutMs)
+            } else {
+                selected.startListening(languageTag)
+            }
         }
     }
 
@@ -83,6 +90,8 @@ class HybridSpeechToTextEngine(
     }
 
     override fun cancel() {
+        startJob?.cancel()
+        startJob = null
         systemEngine.cancel()
         cloudEngine.cancel()
         _audioLevel.value = 0f
@@ -90,6 +99,8 @@ class HybridSpeechToTextEngine(
     }
 
     override fun release() {
+        startJob?.cancel()
+        startJob = null
         systemEngine.release()
         cloudEngine.release()
         _audioLevel.value = 0f

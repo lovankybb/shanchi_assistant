@@ -1,5 +1,6 @@
 package com.shanchi.assistant.brain
 
+import android.speech.SpeechRecognizer
 import android.util.Log
 import com.shanchi.assistant.brain.llm.GeminiLlmProvider
 import com.shanchi.assistant.brain.llm.LlmContext
@@ -14,6 +15,7 @@ import com.shanchi.assistant.core.model.PlanSource
 import com.shanchi.assistant.core.model.ToolCall
 import com.shanchi.assistant.core.settings.SettingsRepository
 import com.shanchi.assistant.execution.ToolRegistry
+import com.shanchi.assistant.voice.CloudAudioSttEngine
 import com.shanchi.assistant.voice.SpeechToTextEngine
 import com.shanchi.assistant.voice.TextToSpeechEngine
 import com.shanchi.assistant.voice.VoiceListeningState
@@ -38,7 +40,8 @@ class AssistantOrchestrator(
     private val safetyGate: SafetyGate,
     private val sttEngine: SpeechToTextEngine,
     private val ttsEngine: TextToSpeechEngine,
-    private val contextSnapshotProvider: () -> LlmContext
+    private val contextSnapshotProvider: () -> LlmContext,
+    private val beforeStartMic: (suspend () -> Unit)? = null
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val entryCounter = AtomicLong(1L)
@@ -52,6 +55,7 @@ class AssistantOrchestrator(
     val history: StateFlow<List<ConversationEntry>> = _history.asStateFlow()
 
     private var activeJob: Job? = null
+    private var wakeTriggeredSession: Boolean = false
     private var remainingQueue: List<ToolCall> = emptyList()
     private var activeTranscript: String = ""
     private var activeSource: PlanSource? = null
@@ -73,12 +77,20 @@ class AssistantOrchestrator(
                     }
                     is VoiceListeningState.FinalResult -> {
                         Log.i("ShanchiOrch", "Final transcript: ${listeningState.text}")
+                        wakeTriggeredSession = false
                         handleCommand(listeningState.text)
                     }
                     is VoiceListeningState.Error -> {
                         Log.w("ShanchiOrch", "STT error (${listeningState.code}): ${listeningState.userMessage}")
                         if (_state.value is AssistantState.Listening) {
-                            _state.value = AssistantState.Error(listeningState.userMessage)
+                            val isNoSpeechTimeout = listeningState.code in NO_SPEECH_ERROR_CODES
+                            if (wakeTriggeredSession && isNoSpeechTimeout) {
+                                wakeTriggeredSession = false
+                                _state.value = AssistantState.Idle
+                            } else {
+                                wakeTriggeredSession = false
+                                _state.value = AssistantState.Error(listeningState.userMessage)
+                            }
                         }
                     }
                 }
@@ -96,7 +108,24 @@ class AssistantOrchestrator(
             ttsEngine.stop()
         }
         cancelActive()
-        scope.launch {
+        wakeTriggeredSession = false
+        launchVoiceListening()
+    }
+
+    fun startVoiceCommandFromWakeWord() {
+        val current = _state.value
+        if (current !is AssistantState.Idle && current !is AssistantState.Error) {
+            return
+        }
+        activeJob?.cancel()
+        activeJob = null
+        wakeTriggeredSession = true
+        launchVoiceListening()
+    }
+
+    private fun launchVoiceListening() {
+        activeJob = scope.launch {
+            beforeStartMic?.invoke()
             val config = settingsRepository.currentConfig()
             _state.value = AssistantState.Listening()
             sttEngine.startListening(config.speechLanguage)
@@ -106,6 +135,7 @@ class AssistantOrchestrator(
     fun submitTextCommand(text: String) {
         val clean = text.trim()
         if (clean.isBlank()) return
+        wakeTriggeredSession = false
         ttsEngine.stop()
         sttEngine.cancel()
         handleCommand(clean)
@@ -143,6 +173,7 @@ class AssistantOrchestrator(
     }
 
     fun cancelActive() {
+        wakeTriggeredSession = false
         activeJob?.cancel()
         activeJob = null
         remainingQueue = emptyList()
@@ -294,5 +325,13 @@ class AssistantOrchestrator(
             success = success
         )
         _history.update { (listOf(entry) + it).take(30) }
+    }
+
+    companion object {
+        private val NO_SPEECH_ERROR_CODES = setOf(
+            SpeechRecognizer.ERROR_NO_MATCH,
+            SpeechRecognizer.ERROR_SPEECH_TIMEOUT,
+            CloudAudioSttEngine.NO_SPEECH_TIMEOUT_CODE
+        )
     }
 }

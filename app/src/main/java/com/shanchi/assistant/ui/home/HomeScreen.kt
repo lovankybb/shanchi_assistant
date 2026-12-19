@@ -26,6 +26,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -50,10 +51,15 @@ import com.shanchi.assistant.core.model.AssistantConfig
 import com.shanchi.assistant.core.model.AssistantState
 import com.shanchi.assistant.core.model.ConversationEntry
 import com.shanchi.assistant.core.model.SttMode
+import com.shanchi.assistant.core.model.WakeWordModelMode
 import com.shanchi.assistant.core.permissions.PermissionStatus
 import com.shanchi.assistant.ui.permissions.PermissionsChecklistCard
 import com.shanchi.assistant.ui.theme.ShanchiColors
 import com.shanchi.assistant.voice.SpeechServiceInfo
+import com.shanchi.assistant.voice.wakeword.ModelInstallState
+import com.shanchi.assistant.voice.wakeword.WakePhraseMatcher
+import com.shanchi.assistant.voice.wakeword.WakeWordController
+import com.shanchi.assistant.voice.wakeword.WakeWordModelLang
 
 @Composable
 fun HomeScreen(
@@ -62,9 +68,15 @@ fun HomeScreen(
     history: List<ConversationEntry>,
     permissionStatus: PermissionStatus,
     overlayRunning: Boolean,
+    wakeWordState: WakeWordController.WakeWordState,
+    modelInstallStates: Map<WakeWordModelLang, ModelInstallState>,
     ttsVietnameseReady: Boolean,
     speechServiceInfo: SpeechServiceInfo,
     audioLevel: Float,
+    onToggleWakeWord: (Boolean) -> Unit,
+    onDownloadMissingModels: () -> Unit,
+    onEnableBilingualForAssistant: () -> Unit,
+    onOpenSettingsTab: () -> Unit,
     onVoiceClick: () -> Unit,
     onCancelClick: () -> Unit,
     onConfirmPending: () -> Unit,
@@ -82,6 +94,7 @@ fun HomeScreen(
     onSwitchToAutoStt: () -> Unit
 ) {
     var typedCommand by remember { mutableStateOf("") }
+    val wakePhrases = AssistantConfig.FIXED_WAKE_PHRASES
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -92,6 +105,8 @@ fun HomeScreen(
             HeroVoiceSection(
                 state = assistantState,
                 audioLevel = audioLevel,
+                wakeWordState = wakeWordState,
+                wakePhrases = wakePhrases,
                 onVoiceClick = onVoiceClick,
                 onCancelClick = onCancelClick,
                 onConfirmPending = onConfirmPending,
@@ -151,6 +166,20 @@ fun HomeScreen(
                     )
                 }
             }
+        }
+
+        item {
+            WakeWordQuickCard(
+                wakeWordEnabled = config.wakeWordEnabled,
+                wakeWordModelMode = config.wakeWordModelMode,
+                wakePhrases = wakePhrases,
+                wakeWordState = wakeWordState,
+                modelInstallStates = modelInstallStates,
+                onToggleWakeWord = onToggleWakeWord,
+                onDownloadMissingModels = onDownloadMissingModels,
+                onEnableBilingualForAssistant = onEnableBilingualForAssistant,
+                onOpenSettingsTab = onOpenSettingsTab
+            )
         }
 
         val needsSttKeyWarning = !speechServiceInfo.hasTrustedSystemService &&
@@ -235,9 +264,232 @@ fun HomeScreen(
 }
 
 @Composable
+private fun WakeWordQuickCard(
+    wakeWordEnabled: Boolean,
+    wakeWordModelMode: WakeWordModelMode,
+    wakePhrases: List<String>,
+    wakeWordState: WakeWordController.WakeWordState,
+    modelInstallStates: Map<WakeWordModelLang, ModelInstallState>,
+    onToggleWakeWord: (Boolean) -> Unit,
+    onDownloadMissingModels: () -> Unit,
+    onEnableBilingualForAssistant: () -> Unit,
+    onOpenSettingsTab: () -> Unit
+) {
+    val subtitle = when (wakeWordState) {
+        WakeWordController.WakeWordState.Disabled ->
+            "Nói \"Trợ lý đâu\" hoặc \"Hey assistant\" để tự ghi âm"
+        WakeWordController.WakeWordState.PermissionRequired ->
+            "Cần cấp quyền Micro để lắng nghe câu đánh thức"
+        is WakeWordController.WakeWordState.ModelMissing ->
+            "Chưa tải mô hình nhận diện offline"
+        WakeWordController.WakeWordState.LoadingModel ->
+            "Đang nạp mô hình offline..."
+        is WakeWordController.WakeWordState.Listening ->
+            "Đang chờ: ${wakeWordState.phrases.joinToString(" · ")}"
+        is WakeWordController.WakeWordState.WakeTriggered ->
+            "Đã nhận \"${wakeWordState.phrase}\" — chuẩn bị ghi âm"
+        WakeWordController.WakeWordState.PausedForAssistant ->
+            "Đang tạm dừng để xử lý lệnh"
+        is WakeWordController.WakeWordState.Error ->
+            wakeWordState.message
+    }
+
+    val requiredLangs = remember(wakeWordModelMode, modelInstallStates) {
+        when (wakeWordModelMode) {
+            WakeWordModelMode.AUTO -> {
+                val installed = WakeWordModelLang.entries.filter {
+                    modelInstallStates[it] is ModelInstallState.Ready
+                }
+                installed.ifEmpty { listOf(WakeWordModelLang.VN) }
+            }
+            WakeWordModelMode.VIETNAMESE -> listOf(WakeWordModelLang.VN)
+            WakeWordModelMode.ENGLISH -> listOf(WakeWordModelLang.EN)
+            WakeWordModelMode.BILINGUAL -> listOf(WakeWordModelLang.VN, WakeWordModelLang.EN)
+        }
+    }
+    val enState = modelInstallStates[WakeWordModelLang.EN] ?: ModelInstallState.NotInstalled
+    val englishModelActive = WakeWordModelLang.EN in requiredLangs && enState is ModelInstallState.Ready
+    val needsEnglishUpgrade = wakeWordEnabled && !englishModelActive &&
+        enState !is ModelInstallState.Downloading && enState !is ModelInstallState.Extracting
+    val requiredStates = requiredLangs.map { it to (modelInstallStates[it] ?: ModelInstallState.NotInstalled) }
+    val downloadingStates = requiredStates.mapNotNull { (lang, state) ->
+        (state as? ModelInstallState.Downloading)?.let { lang to it }
+    }
+    val extractingLangs = requiredStates.filter { (_, state) -> state is ModelInstallState.Extracting }
+        .map { (lang, _) -> lang }
+    val errorStates = requiredStates.mapNotNull { (lang, state) ->
+        (state as? ModelInstallState.Error)?.let { lang to it }
+    }
+    val hasNotInstalled = requiredStates.any { (_, state) -> state is ModelInstallState.NotInstalled }
+    val showModelStatus = wakeWordEnabled && (
+        wakeWordState is WakeWordController.WakeWordState.ModelMissing ||
+            downloadingStates.isNotEmpty() ||
+            extractingLangs.isNotEmpty() ||
+            errorStates.isNotEmpty()
+        )
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = ShanchiColors.Surface,
+        border = BorderStroke(1.dp, ShanchiColors.BorderSoft)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Gọi rảnh tay (Wake Word)",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = ShanchiColors.TextPrimary
+                    )
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (wakeWordState is WakeWordController.WakeWordState.Error) {
+                            ShanchiColors.ErrorSoft
+                        } else {
+                            ShanchiColors.TextSecondary
+                        }
+                    )
+                }
+                Switch(
+                    checked = wakeWordEnabled,
+                    onCheckedChange = onToggleWakeWord,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = ShanchiColors.SkyBlue,
+                        uncheckedThumbColor = ShanchiColors.SkyBlue,
+                        uncheckedTrackColor = ShanchiColors.SkyBlueMist,
+                        uncheckedBorderColor = ShanchiColors.BorderSoft
+                    )
+                )
+            }
+
+            if (showModelStatus) {
+                downloadingStates.forEach { (lang, downloading) ->
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Đang tải ${lang.label}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = ShanchiColors.TextSecondary
+                            )
+                            Text(
+                                text = "${downloading.progressPercent}%",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = ShanchiColors.SkyBlueDeep
+                            )
+                        }
+                        LinearProgressIndicator(
+                            progress = { downloading.progressPercent / 100f },
+                            modifier = Modifier.fillMaxWidth(),
+                            color = ShanchiColors.SkyBlue,
+                            trackColor = ShanchiColors.SkyBlueMist
+                        )
+                    }
+                }
+
+                if (extractingLangs.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "Đang giải nén ${extractingLangs.joinToString(", ") { it.label }}...",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = ShanchiColors.TextSecondary
+                        )
+                        LinearProgressIndicator(
+                            modifier = Modifier.fillMaxWidth(),
+                            color = ShanchiColors.SkyBlue,
+                            trackColor = ShanchiColors.SkyBlueMist
+                        )
+                    }
+                }
+
+                errorStates.forEach { (lang, err) ->
+                    Text(
+                        text = "${lang.label}: ${err.message}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ShanchiColors.ErrorSoft
+                    )
+                }
+
+                if (downloadingStates.isEmpty() && extractingLangs.isEmpty() &&
+                    (hasNotInstalled || errorStates.isNotEmpty() || wakeWordState is WakeWordController.WakeWordState.ModelMissing)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(
+                            onClick = onDownloadMissingModels,
+                            shape = RoundedCornerShape(50),
+                            border = BorderStroke(1.dp, ShanchiColors.BorderSoft),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                        ) {
+                            Text("Tải model offline", color = ShanchiColors.SkyBlueDeep)
+                        }
+                        TextButton(onClick = onOpenSettingsTab) {
+                            Text("Cài đặt", color = ShanchiColors.TextSecondary)
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        TextButton(onClick = onOpenSettingsTab) {
+                            Text("Cài đặt", color = ShanchiColors.SkyBlueDeep)
+                        }
+                    }
+                }
+            }
+
+            if (needsEnglishUpgrade && !showModelStatus) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (enState is ModelInstallState.Ready) {
+                            "Bật model English để nhận \"Hey assistant\""
+                        } else {
+                            "Tải thêm model English (~40 MB) để nhận \"Hey assistant\""
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ShanchiColors.WarningText,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = onEnableBilingualForAssistant) {
+                        Text(
+                            text = if (enState is ModelInstallState.Ready) "Bật ngay" else "Tải & Bật",
+                            color = ShanchiColors.SkyBlueDeep
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun HeroVoiceSection(
     state: AssistantState,
     audioLevel: Float,
+    wakeWordState: WakeWordController.WakeWordState,
+    wakePhrases: List<String>,
     onVoiceClick: () -> Unit,
     onCancelClick: () -> Unit,
     onConfirmPending: () -> Unit,
@@ -259,7 +511,11 @@ private fun HeroVoiceSection(
     }
 
     val subHint = when (state) {
-        AssistantState.Idle -> "Ra lệnh điều khiển điện thoại bằng giọng nói"
+        AssistantState.Idle -> if (wakeWordState is WakeWordController.WakeWordState.Listening) {
+            "Chạm hoặc nói \"${wakeWordState.phrases.firstOrNull() ?: "Trợ lý đâu"}\" để ra lệnh"
+        } else {
+            "Ra lệnh điều khiển điện thoại bằng giọng nói"
+        }
         is AssistantState.Listening -> "Chạm lại vào vòng tròn khi nói xong"
         is AssistantState.Executing -> state.toolName
         else -> null

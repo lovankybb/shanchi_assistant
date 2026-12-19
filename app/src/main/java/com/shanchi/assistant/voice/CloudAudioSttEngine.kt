@@ -50,6 +50,7 @@ class CloudAudioSttEngine(
 
     private var recorder: MediaRecorder? = null
     private var outputFile: File? = null
+    private var startJob: Job? = null
     private var monitorJob: Job? = null
     private var transcribeJob: Job? = null
     private var activeLanguage: String = "vi-VN"
@@ -63,7 +64,7 @@ class CloudAudioSttEngine(
         activeLanguage = languageTag
         cancel()
 
-        scope.launch {
+        startJob = scope.launch {
             val config = configProvider()
             val hasGeminiKey = config.geminiApiKey.isNotBlank()
             val hasOpenAiKey = config.openAiApiKey.isNotBlank()
@@ -75,7 +76,7 @@ class CloudAudioSttEngine(
                 return@launch
             }
 
-            beginRecording()
+            beginRecording(config)
         }
     }
 
@@ -85,6 +86,8 @@ class CloudAudioSttEngine(
     }
 
     override fun cancel() {
+        startJob?.cancel()
+        startJob = null
         monitorJob?.cancel()
         monitorJob = null
         transcribeJob?.cancel()
@@ -101,7 +104,7 @@ class CloudAudioSttEngine(
         cancel()
     }
 
-    private fun beginRecording() {
+    private fun beginRecording(config: AssistantConfig) {
         val file = File(context.cacheDir, "shanchi_voice_${System.currentTimeMillis()}.m4a")
         val mediaRecorder = createMediaRecorder().apply {
             setAudioSource(MediaRecorder.AudioSource.MIC)
@@ -132,10 +135,10 @@ class CloudAudioSttEngine(
         recorder = mediaRecorder
         outputFile = file
         isRecording = true
-        _state.value = VoiceListeningState.PartialResult("Đang thu âm... (chạm mic để gửi)")
+        _state.value = VoiceListeningState.PartialResult("Đang thu âm... (tự gửi khi ngừng nói)")
         Log.i(TAG, "CloudAudioSttEngine started recording -> ${file.name}")
 
-        // Auto-stop after silence once user has spoken, or after MAX_RECORD_MS.
+        // Auto-stop on no-speech timeout, after silence once user has spoken, or after max duration.
         monitorJob = scope.launch {
             val startMs = System.currentTimeMillis()
             var hasDetectedSpeech = false
@@ -151,12 +154,25 @@ class CloudAudioSttEngine(
                 if (amp >= SPEECH_AMPLITUDE_THRESHOLD) {
                     hasDetectedSpeech = true
                     lastSpeechMs = now
-                    _state.value = VoiceListeningState.PartialResult("Đang nghe... (chạm mic để gửi)")
-                } else if (hasDetectedSpeech && (now - lastSpeechMs) >= SILENCE_AUTO_STOP_MS && elapsed >= MIN_RECORD_MS) {
+                    _state.value = VoiceListeningState.PartialResult("Đang nghe... (tự gửi khi ngừng nói)")
+                } else if (!hasDetectedSpeech && elapsed >= config.commandNoSpeechTimeoutMs) {
+                    Log.i(TAG, "Auto-stop on no-speech timeout (${elapsed}ms)")
+                    isRecording = false
+                    _audioLevel.value = 0f
+                    stopAndReleaseRecorder()
+                    outputFile?.delete()
+                    outputFile = null
+                    monitorJob = null
+                    _state.value = VoiceListeningState.Error(
+                        code = NO_SPEECH_TIMEOUT_CODE,
+                        userMessage = "Không nghe thấy mệnh lệnh."
+                    )
+                    break
+                } else if (hasDetectedSpeech && (now - lastSpeechMs) >= config.commandSilenceTimeoutMs && elapsed >= MIN_RECORD_MS) {
                     Log.i(TAG, "Auto-stop after silence (${elapsed}ms)")
                     finishRecordingAndTranscribe()
                     break
-                } else if (elapsed >= MAX_RECORD_MS) {
+                } else if (elapsed >= config.commandMaxDurationMs) {
                     Log.i(TAG, "Auto-stop after max duration (${elapsed}ms)")
                     finishRecordingAndTranscribe()
                     break
@@ -349,12 +365,12 @@ class CloudAudioSttEngine(
     }
 
     companion object {
+        const val NO_SPEECH_TIMEOUT_CODE = -15
+
         private const val TAG = "ShanchiSTT"
         private const val POLL_INTERVAL_MS = 65L
         private const val MIN_RECORD_MS = 600L
-        private const val SILENCE_AUTO_STOP_MS = 1_500L
-        private const val MAX_RECORD_MS = 15_000L
-        private const val SPEECH_AMPLITUDE_THRESHOLD = 1_500
+        private const val SPEECH_AMPLITUDE_THRESHOLD = 1_000
         private const val MIN_AUDIO_BYTES = 500L
 
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()

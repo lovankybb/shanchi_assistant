@@ -5,12 +5,14 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.shanchi.assistant.BuildConfig
 import com.shanchi.assistant.core.model.AssistantConfig
 import com.shanchi.assistant.core.model.LlmProviderType
 import com.shanchi.assistant.core.model.SttMode
+import com.shanchi.assistant.core.model.WakeWordModelMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -30,6 +32,13 @@ class SettingsRepository(private val context: Context) {
         val STT_MODE = stringPreferencesKey("stt_mode")
         val TTS_ENABLED = booleanPreferencesKey("tts_enabled")
         val PREFER_LOCAL_ROUTER = booleanPreferencesKey("prefer_local_router")
+        val WAKE_WORD_ENABLED = booleanPreferencesKey("wake_word_enabled")
+        val WAKE_WORD_BACKGROUND_ENABLED = booleanPreferencesKey("wake_word_background_enabled")
+        val WAKE_WORD_MODEL_MODE = stringPreferencesKey("wake_word_model_mode")
+        val WAKE_WORD_BEEP_ENABLED = booleanPreferencesKey("wake_word_beep_enabled")
+        val COMMAND_SILENCE_TIMEOUT_MS = longPreferencesKey("command_silence_timeout_ms")
+        val COMMAND_MAX_DURATION_MS = longPreferencesKey("command_max_duration_ms")
+        val COMMAND_NO_SPEECH_TIMEOUT_MS = longPreferencesKey("command_no_speech_timeout_ms")
     }
 
     val configFlow: Flow<AssistantConfig> = context.shanchiDataStore.data.map { prefs ->
@@ -44,6 +53,10 @@ class SettingsRepository(private val context: Context) {
             ?.let { runCatching { SttMode.valueOf(it) }.getOrNull() }
             ?: SttMode.AUTO
 
+        val wakeWordModelMode = prefs[Keys.WAKE_WORD_MODEL_MODE]
+            ?.let { runCatching { WakeWordModelMode.valueOf(it) }.getOrNull() }
+            ?: WakeWordModelMode.AUTO
+
         AssistantConfig(
             providerType = provider,
             geminiApiKey = storedGeminiKey.ifBlank { BuildConfig.DEFAULT_GEMINI_API_KEY },
@@ -54,7 +67,20 @@ class SettingsRepository(private val context: Context) {
             speechLanguage = prefs[Keys.SPEECH_LANGUAGE].orEmpty().ifBlank { "vi-VN" },
             sttMode = sttMode,
             ttsEnabled = prefs[Keys.TTS_ENABLED] ?: true,
-            preferLocalRouter = prefs[Keys.PREFER_LOCAL_ROUTER] ?: true
+            preferLocalRouter = prefs[Keys.PREFER_LOCAL_ROUTER] ?: true,
+            wakeWordEnabled = prefs[Keys.WAKE_WORD_ENABLED] ?: false,
+            wakeWordBackgroundEnabled = prefs[Keys.WAKE_WORD_BACKGROUND_ENABLED] ?: true,
+            wakeWordModelMode = wakeWordModelMode,
+            wakeWordBeepEnabled = prefs[Keys.WAKE_WORD_BEEP_ENABLED] ?: true,
+            commandSilenceTimeoutMs = AssistantConfig.clampSilenceTimeoutMs(
+                prefs[Keys.COMMAND_SILENCE_TIMEOUT_MS] ?: AssistantConfig.DEFAULT_COMMAND_SILENCE_MS
+            ),
+            commandMaxDurationMs = AssistantConfig.clampMaxDurationMs(
+                prefs[Keys.COMMAND_MAX_DURATION_MS] ?: AssistantConfig.DEFAULT_COMMAND_MAX_DURATION_MS
+            ),
+            commandNoSpeechTimeoutMs = AssistantConfig.clampNoSpeechTimeoutMs(
+                prefs[Keys.COMMAND_NO_SPEECH_TIMEOUT_MS] ?: AssistantConfig.DEFAULT_COMMAND_NO_SPEECH_MS
+            )
         )
     }
 
@@ -73,6 +99,13 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.STT_MODE] = updated.sttMode.name
             prefs[Keys.TTS_ENABLED] = updated.ttsEnabled
             prefs[Keys.PREFER_LOCAL_ROUTER] = updated.preferLocalRouter
+            prefs[Keys.WAKE_WORD_ENABLED] = updated.wakeWordEnabled
+            prefs[Keys.WAKE_WORD_BACKGROUND_ENABLED] = updated.wakeWordBackgroundEnabled
+            prefs[Keys.WAKE_WORD_MODEL_MODE] = updated.wakeWordModelMode.name
+            prefs[Keys.WAKE_WORD_BEEP_ENABLED] = updated.wakeWordBeepEnabled
+            prefs[Keys.COMMAND_SILENCE_TIMEOUT_MS] = AssistantConfig.clampSilenceTimeoutMs(updated.commandSilenceTimeoutMs)
+            prefs[Keys.COMMAND_MAX_DURATION_MS] = AssistantConfig.clampMaxDurationMs(updated.commandMaxDurationMs)
+            prefs[Keys.COMMAND_NO_SPEECH_TIMEOUT_MS] = AssistantConfig.clampNoSpeechTimeoutMs(updated.commandNoSpeechTimeoutMs)
         }
     }
 }

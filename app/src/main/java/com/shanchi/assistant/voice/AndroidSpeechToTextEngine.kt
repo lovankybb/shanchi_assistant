@@ -10,14 +10,23 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.util.Log
+import com.shanchi.assistant.core.model.AssistantConfig
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 class AndroidSpeechToTextEngine(
-    private val context: Context
+    private val context: Context,
+    private val configProvider: (suspend () -> AssistantConfig)? = null
 ) : SpeechToTextEngine {
 
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val _state = MutableStateFlow<VoiceListeningState>(VoiceListeningState.Idle)
     override val state: StateFlow<VoiceListeningState> = _state.asStateFlow()
@@ -27,6 +36,7 @@ class AndroidSpeechToTextEngine(
 
     private var recognizer: SpeechRecognizer? = null
     private var activeComponent: ComponentName? = null
+    private var startJob: Job? = null
 
     override fun isAvailable(): Boolean {
         val info = SpeechServiceDiagnostics.inspect(context)
@@ -34,66 +44,88 @@ class AndroidSpeechToTextEngine(
     }
 
     override fun startListening(languageTag: String) {
-        mainHandler.post {
-            val info = SpeechServiceDiagnostics.inspect(context)
-            Log.i(
-                TAG,
-                "System STT startListening: default=${info.defaultService?.flattenToShortString()}, " +
-                    "available=${info.availableServices.map { it.flattenToShortString() }}, " +
-                    "preferredGoogle=${info.preferredGoogleService?.flattenToShortString()}"
-            )
+        startListeningInternal(languageTag, silenceTimeoutMs = null)
+    }
 
-            if (info.availableServices.isEmpty() && !SpeechRecognizer.isRecognitionAvailable(context)) {
-                _state.value = VoiceListeningState.Error(
-                    code = -1,
-                    userMessage = "Thiết bị chưa có dịch vụ nhận diện giọng nói hệ thống. Hãy cài 'Speech Recognition & Synthesis from Google' hoặc dùng chế độ Cloud STT."
-                )
-                return@post
-            }
+    fun startListening(languageTag: String, silenceTimeoutMs: Long) {
+        startListeningInternal(languageTag, silenceTimeoutMs = silenceTimeoutMs)
+    }
 
-            // Warn immediately if only an untrusted third-party RecognitionService (e.g. Claude) exists
-            if (info.preferredGoogleService == null && info.availableServices.isNotEmpty()) {
-                val names = info.availableServices.joinToString { it.packageName }
-                Log.w(TAG, "No Google RecognitionService found; available=$names")
-            }
-
-            val desiredComponent = info.preferredGoogleService
-            if (recognizer == null || activeComponent != desiredComponent) {
-                destroyRecognizerLocked()
-                recognizer = createRecognizer(desiredComponent)
-                activeComponent = desiredComponent
-            }
-
-            _state.value = VoiceListeningState.Listening
-
-            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, languageTag)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, languageTag)
-                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-                putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
-            }
-            runCatching { recognizer?.startListening(intent) }
-                .onFailure { err ->
-                    Log.e(TAG, "startListening threw exception", err)
-                    destroyRecognizerLocked()
-                    _state.value = VoiceListeningState.Error(
-                        code = -2,
-                        userMessage = "Không khởi động được dịch vụ nhận diện giọng nói hệ thống."
-                    )
-                }
+    private fun startListeningInternal(languageTag: String, silenceTimeoutMs: Long?) {
+        startJob?.cancel()
+        startJob = scope.launch {
+            val silenceMs = silenceTimeoutMs
+                ?: configProvider?.invoke()?.commandSilenceTimeoutMs
+                ?: AssistantConfig.DEFAULT_COMMAND_SILENCE_MS
+            if (!isActive) return@launch
+            beginRecognizerListening(languageTag, silenceMs)
         }
     }
 
+    private fun beginRecognizerListening(languageTag: String, silenceMs: Long) {
+        val info = SpeechServiceDiagnostics.inspect(context)
+        Log.i(
+            TAG,
+            "System STT startListening: default=${info.defaultService?.flattenToShortString()}, " +
+                "available=${info.availableServices.map { it.flattenToShortString() }}, " +
+                "preferredGoogle=${info.preferredGoogleService?.flattenToShortString()}, " +
+                "silenceMs=$silenceMs"
+        )
+
+        if (info.availableServices.isEmpty() && !SpeechRecognizer.isRecognitionAvailable(context)) {
+            _state.value = VoiceListeningState.Error(
+                code = -1,
+                userMessage = "Thiết bị chưa có dịch vụ nhận diện giọng nói hệ thống. Hãy cài 'Speech Recognition & Synthesis from Google' hoặc dùng chế độ Cloud STT."
+            )
+            return
+        }
+
+        // Warn immediately if only an untrusted third-party RecognitionService (e.g. Claude) exists
+        if (info.preferredGoogleService == null && info.availableServices.isNotEmpty()) {
+            val names = info.availableServices.joinToString { it.packageName }
+            Log.w(TAG, "No Google RecognitionService found; available=$names")
+        }
+
+        val desiredComponent = info.preferredGoogleService
+        if (recognizer == null || activeComponent != desiredComponent) {
+            destroyRecognizerLocked()
+            recognizer = createRecognizer(desiredComponent)
+            activeComponent = desiredComponent
+        }
+
+        _state.value = VoiceListeningState.Listening
+
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, languageTag)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, languageTag)
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, silenceMs)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, silenceMs)
+        }
+        runCatching { recognizer?.startListening(intent) }
+            .onFailure { err ->
+                Log.e(TAG, "startListening threw exception", err)
+                destroyRecognizerLocked()
+                _state.value = VoiceListeningState.Error(
+                    code = -2,
+                    userMessage = "Không khởi động được dịch vụ nhận diện giọng nói hệ thống."
+                )
+            }
+    }
+
     override fun stopListening() {
-        mainHandler.post {
+        runOnMain {
             runCatching { recognizer?.stopListening() }
         }
     }
 
     override fun cancel() {
-        mainHandler.post {
+        startJob?.cancel()
+        startJob = null
+        runOnMain {
             runCatching { recognizer?.cancel() }
             _audioLevel.value = 0f
             _state.value = VoiceListeningState.Idle
@@ -101,10 +133,20 @@ class AndroidSpeechToTextEngine(
     }
 
     override fun release() {
-        mainHandler.post {
+        startJob?.cancel()
+        startJob = null
+        runOnMain {
             destroyRecognizerLocked()
             _audioLevel.value = 0f
             _state.value = VoiceListeningState.Idle
+        }
+    }
+
+    private fun runOnMain(block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            block()
+        } else {
+            mainHandler.post(block)
         }
     }
 

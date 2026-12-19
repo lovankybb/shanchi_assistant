@@ -28,6 +28,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -46,13 +47,16 @@ import com.shanchi.assistant.ShanchiApp
 import com.shanchi.assistant.core.model.AssistantConfig
 import com.shanchi.assistant.core.model.LlmProviderType
 import com.shanchi.assistant.core.model.SttMode
+import com.shanchi.assistant.core.model.WakeWordModelMode
 import com.shanchi.assistant.core.permissions.PermissionHelper
 import com.shanchi.assistant.service.FloatingOverlayService
+import com.shanchi.assistant.service.WakeWordService
 import com.shanchi.assistant.ui.home.HomeScreen
 import com.shanchi.assistant.ui.settings.SettingsScreen
 import com.shanchi.assistant.ui.theme.ShanchiColors
 import com.shanchi.assistant.ui.theme.ShanchiTheme
 import com.shanchi.assistant.voice.SpeechServiceDiagnostics
+import com.shanchi.assistant.voice.wakeword.WakeWordModelLang
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -72,6 +76,8 @@ class MainActivity : ComponentActivity() {
                 val history by container.orchestrator.history.collectAsState()
                 val config by container.settingsRepository.configFlow.collectAsState(initial = AssistantConfig())
                 val overlayRunning by FloatingOverlayService.isRunning.collectAsState()
+                val wakeWordState by container.wakeWordController.state.collectAsState()
+                val modelInstallStates by container.wakeWordModelManager.installStates.collectAsState()
                 val ttsVietnameseReady by container.ttsEngine.isVietnameseAvailable.collectAsState()
 
                 var selectedTab by remember { mutableIntStateOf(0) }
@@ -82,9 +88,17 @@ class MainActivity : ComponentActivity() {
                     ActivityResultContracts.RequestPermission()
                 ) { granted ->
                     permissionStatus = PermissionHelper.checkStatus(context)
+                    container.wakeWordController.notifyPermissionChanged()
                     if (granted) {
                         container.orchestrator.startVoiceCommand()
                     }
+                }
+
+                val wakeAudioPermLauncher = rememberLauncherForActivityResult(
+                    ActivityResultContracts.RequestPermission()
+                ) {
+                    permissionStatus = PermissionHelper.checkStatus(context)
+                    container.wakeWordController.notifyPermissionChanged()
                 }
 
                 val notificationPermLauncher = rememberLauncherForActivityResult(
@@ -95,13 +109,50 @@ class MainActivity : ComponentActivity() {
 
                 DisposableEffect(lifecycleOwner) {
                     val observer = LifecycleEventObserver { _, event ->
-                        if (event == Lifecycle.Event.ON_RESUME) {
-                            permissionStatus = PermissionHelper.checkStatus(context)
-                            speechServiceInfo = SpeechServiceDiagnostics.inspect(context)
+                        when (event) {
+                            Lifecycle.Event.ON_START -> {
+                                container.wakeWordController.setAppForeground(true)
+                            }
+                            Lifecycle.Event.ON_RESUME -> {
+                                permissionStatus = PermissionHelper.checkStatus(context)
+                                speechServiceInfo = SpeechServiceDiagnostics.inspect(context)
+                                container.wakeWordController.notifyPermissionChanged()
+                            }
+                            Lifecycle.Event.ON_STOP -> {
+                                container.wakeWordController.setAppForeground(false)
+                            }
+                            else -> Unit
                         }
                     }
                     lifecycleOwner.lifecycle.addObserver(observer)
-                    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+                    onDispose {
+                        container.wakeWordController.setAppForeground(false)
+                        lifecycleOwner.lifecycle.removeObserver(observer)
+                    }
+                }
+
+                LaunchedEffect(
+                    config.wakeWordEnabled,
+                    config.wakeWordBackgroundEnabled,
+                    config.wakeWordModelMode,
+                    permissionStatus.recordAudio,
+                    overlayRunning,
+                    modelInstallStates
+                ) {
+                    val modelsReady = container.wakeWordModelManager
+                        .missingLangs(config.wakeWordModelMode)
+                        .isEmpty()
+                    val shouldRunWakeService = config.wakeWordEnabled &&
+                        config.wakeWordBackgroundEnabled &&
+                        permissionStatus.recordAudio &&
+                        modelsReady &&
+                        !overlayRunning
+
+                    if (shouldRunWakeService && !WakeWordService.isRunning.value) {
+                        WakeWordService.start(context)
+                    } else if (!shouldRunWakeService && WakeWordService.isRunning.value) {
+                        WakeWordService.stop(context)
+                    }
                 }
 
                 val modePill = when (config.providerType) {
@@ -178,9 +229,39 @@ class MainActivity : ComponentActivity() {
                                 history = history,
                                 permissionStatus = permissionStatus,
                                 overlayRunning = overlayRunning,
+                                wakeWordState = wakeWordState,
+                                modelInstallStates = modelInstallStates,
                                 ttsVietnameseReady = ttsVietnameseReady,
                                 speechServiceInfo = speechServiceInfo,
                                 audioLevel = audioLevel,
+                                onToggleWakeWord = { enable ->
+                                    scope.launch {
+                                        container.settingsRepository.updateConfig {
+                                            it.copy(wakeWordEnabled = enable)
+                                        }
+                                    }
+                                    if (enable && !permissionStatus.recordAudio) {
+                                        wakeAudioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    }
+                                },
+                                onDownloadMissingModels = {
+                                    container.wakeWordModelManager
+                                        .missingLangs(config.wakeWordModelMode)
+                                        .forEach { lang ->
+                                            container.wakeWordModelManager.downloadModel(lang)
+                                        }
+                                },
+                                onEnableBilingualForAssistant = {
+                                    if (container.wakeWordModelManager.getModelDir(WakeWordModelLang.EN) == null) {
+                                        container.wakeWordModelManager.downloadModel(WakeWordModelLang.EN)
+                                    }
+                                    scope.launch {
+                                        container.settingsRepository.updateConfig {
+                                            it.copy(wakeWordModelMode = WakeWordModelMode.AUTO)
+                                        }
+                                    }
+                                },
+                                onOpenSettingsTab = { selectedTab = 1 },
                                 onVoiceClick = {
                                     if (!permissionStatus.recordAudio) {
                                         audioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
@@ -228,9 +309,34 @@ class MainActivity : ComponentActivity() {
                         } else {
                             SettingsScreen(
                                 config = config,
+                                modelInstallStates = modelInstallStates,
+                                onDownloadModel = { lang ->
+                                    container.wakeWordModelManager.downloadModel(lang)
+                                    scope.launch {
+                                        container.settingsRepository.updateConfig { cur ->
+                                            val shouldSwitchAuto =
+                                                (lang == WakeWordModelLang.EN && cur.wakeWordModelMode == WakeWordModelMode.VIETNAMESE) ||
+                                                    (lang == WakeWordModelLang.VN && cur.wakeWordModelMode == WakeWordModelMode.ENGLISH)
+                                            if (shouldSwitchAuto) {
+                                                cur.copy(wakeWordModelMode = WakeWordModelMode.AUTO)
+                                            } else {
+                                                cur
+                                            }
+                                        }
+                                    }
+                                },
+                                onCancelDownload = { lang ->
+                                    container.wakeWordModelManager.cancelDownload(lang)
+                                },
+                                onDeleteModel = { lang ->
+                                    container.wakeWordModelManager.deleteModel(lang)
+                                },
                                 onSave = { updated ->
                                     scope.launch {
                                         container.settingsRepository.updateConfig { updated }
+                                    }
+                                    if (updated.wakeWordEnabled && !permissionStatus.recordAudio) {
+                                        wakeAudioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                     }
                                 }
                             )

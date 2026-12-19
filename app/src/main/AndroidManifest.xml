@@ -77,6 +77,12 @@
         </service>
 
         <service
+            android:name=".service.WakeWordService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
+
+        <service
             android:name=".service.AssistantTileService"
             android:exported="true"
             android:icon="@drawable/ic_shanchi_mic"

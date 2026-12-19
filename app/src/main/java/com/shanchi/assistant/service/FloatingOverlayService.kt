@@ -36,6 +36,7 @@ import com.shanchi.assistant.R
 import com.shanchi.assistant.ShanchiApp
 import com.shanchi.assistant.core.model.AssistantState
 import com.shanchi.assistant.ui.MainActivity
+import com.shanchi.assistant.voice.wakeword.WakeWordController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -73,8 +74,10 @@ class FloatingOverlayService : Service() {
         }
 
         _isRunning.value = true
+        (application as ShanchiApp).container.wakeWordController.setOverlayServiceActive(true)
         buildOverlayView()
         observeOrchestrator()
+        observeWakeWord()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -92,6 +95,7 @@ class FloatingOverlayService : Service() {
 
     override fun onDestroy() {
         _isRunning.value = false
+        (application as ShanchiApp).container.wakeWordController.setOverlayServiceActive(false)
         stopBubblePulse()
         serviceScope.cancel()
         rootView?.let { runCatching { windowManager.removeView(it) } }
@@ -132,7 +136,7 @@ class FloatingOverlayService : Service() {
         manager.createNotificationChannel(channel)
     }
 
-    private fun buildNotification(): Notification {
+    private fun buildNotification(customText: String? = null): Notification {
         val openIntent = PendingIntent.getActivity(
             this,
             0,
@@ -148,7 +152,7 @@ class FloatingOverlayService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_shanchi_mic)
             .setContentTitle(getString(R.string.overlay_notification_title))
-            .setContentText(getString(R.string.overlay_notification_text))
+            .setContentText(customText ?: getString(R.string.overlay_notification_text))
             .setContentIntent(openIntent)
             .setOngoing(true)
             .addAction(0, getString(R.string.action_stop_overlay), stopIntent)
@@ -353,6 +357,21 @@ class FloatingOverlayService : Service() {
                         statusText?.text = state.message
                     }
                 }
+            }
+        }
+    }
+
+    private fun observeWakeWord() {
+        val controller = (application as ShanchiApp).container.wakeWordController
+        serviceScope.launch {
+            controller.state.collect { wakeState ->
+                val text = when (wakeState) {
+                    is WakeWordController.WakeWordState.Listening ->
+                        "Đang chờ: \"${wakeState.phrases.take(2).joinToString(", ")}\" (hoặc chạm bong bóng)"
+                    else -> getString(R.string.overlay_notification_text)
+                }
+                val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                manager.notify(NOTIFICATION_ID, buildNotification(text))
             }
         }
     }
