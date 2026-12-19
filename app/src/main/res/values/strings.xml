@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Shanchi Assistant</string>
+    <string name="tile_label">Shanchi</string>
+    <string name="accessibility_service_label">Shanchi Assistant Control</string>
+    <string name="accessibility_service_description">Cho phép Shanchi Assistant thực hiện các thao tác điều hướng hệ thống như Quay lại, Trang chủ, Đa nhiệm, Mở thông báo và Chụp màn hình theo lệnh giọng nói của bạn.</string>
+    <string name="overlay_channel_name">Shanchi Bong bóng nổi</string>
+    <string name="overlay_channel_description">Hiển thị khi bong bóng trợ lý giọng nói Shanchi đang hoạt động.</string>
+    <string name="overlay_notification_title">Shanchi Assistant đang sẵn sàng</string>
+    <string name="overlay_notification_text">Chạm bong bóng nổi để ra lệnh bằng giọng nói.</string>
+    <string name="action_stop_overlay">Tắt bong bóng</string>
+</resources>

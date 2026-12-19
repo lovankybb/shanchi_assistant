@@ -1,0 +1,78 @@
+package com.shanchi.assistant.core.settings
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.shanchi.assistant.BuildConfig
+import com.shanchi.assistant.core.model.AssistantConfig
+import com.shanchi.assistant.core.model.LlmProviderType
+import com.shanchi.assistant.core.model.SttMode
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+
+private val Context.shanchiDataStore: DataStore<Preferences> by preferencesDataStore(name = "shanchi_settings")
+
+class SettingsRepository(private val context: Context) {
+
+    private object Keys {
+        val PROVIDER_TYPE = stringPreferencesKey("provider_type")
+        val GEMINI_API_KEY = stringPreferencesKey("gemini_api_key")
+        val GEMINI_MODEL = stringPreferencesKey("gemini_model")
+        val OPENAI_BASE_URL = stringPreferencesKey("openai_base_url")
+        val OPENAI_API_KEY = stringPreferencesKey("openai_api_key")
+        val OPENAI_MODEL = stringPreferencesKey("openai_model")
+        val SPEECH_LANGUAGE = stringPreferencesKey("speech_language")
+        val STT_MODE = stringPreferencesKey("stt_mode")
+        val TTS_ENABLED = booleanPreferencesKey("tts_enabled")
+        val PREFER_LOCAL_ROUTER = booleanPreferencesKey("prefer_local_router")
+    }
+
+    val configFlow: Flow<AssistantConfig> = context.shanchiDataStore.data.map { prefs ->
+        val provider = prefs[Keys.PROVIDER_TYPE]
+            ?.let { runCatching { LlmProviderType.valueOf(it) }.getOrNull() }
+            ?: LlmProviderType.GEMINI
+
+        val storedGeminiKey = prefs[Keys.GEMINI_API_KEY].orEmpty()
+        val storedOpenAiKey = prefs[Keys.OPENAI_API_KEY].orEmpty()
+
+        val sttMode = prefs[Keys.STT_MODE]
+            ?.let { runCatching { SttMode.valueOf(it) }.getOrNull() }
+            ?: SttMode.AUTO
+
+        AssistantConfig(
+            providerType = provider,
+            geminiApiKey = storedGeminiKey.ifBlank { BuildConfig.DEFAULT_GEMINI_API_KEY },
+            geminiModel = AssistantConfig.normalizeGeminiModel(prefs[Keys.GEMINI_MODEL]),
+            openAiBaseUrl = prefs[Keys.OPENAI_BASE_URL].orEmpty().ifBlank { "https://api.openai.com/v1" },
+            openAiApiKey = storedOpenAiKey.ifBlank { BuildConfig.DEFAULT_OPENAI_API_KEY },
+            openAiModel = prefs[Keys.OPENAI_MODEL].orEmpty().ifBlank { "gpt-4o-mini" },
+            speechLanguage = prefs[Keys.SPEECH_LANGUAGE].orEmpty().ifBlank { "vi-VN" },
+            sttMode = sttMode,
+            ttsEnabled = prefs[Keys.TTS_ENABLED] ?: true,
+            preferLocalRouter = prefs[Keys.PREFER_LOCAL_ROUTER] ?: true
+        )
+    }
+
+    suspend fun currentConfig(): AssistantConfig = configFlow.first()
+
+    suspend fun updateConfig(transform: (AssistantConfig) -> AssistantConfig) {
+        val updated = transform(currentConfig())
+        context.shanchiDataStore.edit { prefs ->
+            prefs[Keys.PROVIDER_TYPE] = updated.providerType.name
+            prefs[Keys.GEMINI_API_KEY] = updated.geminiApiKey.trim()
+            prefs[Keys.GEMINI_MODEL] = AssistantConfig.normalizeGeminiModel(updated.geminiModel)
+            prefs[Keys.OPENAI_BASE_URL] = updated.openAiBaseUrl.trim()
+            prefs[Keys.OPENAI_API_KEY] = updated.openAiApiKey.trim()
+            prefs[Keys.OPENAI_MODEL] = updated.openAiModel.trim()
+            prefs[Keys.SPEECH_LANGUAGE] = updated.speechLanguage
+            prefs[Keys.STT_MODE] = updated.sttMode.name
+            prefs[Keys.TTS_ENABLED] = updated.ttsEnabled
+            prefs[Keys.PREFER_LOCAL_ROUTER] = updated.preferLocalRouter
+        }
+    }
+}
