@@ -28,20 +28,24 @@ object WakePhraseMatcher {
     val FIXED_WAKE_PHRASES: List<String> = AssistantConfig.FIXED_WAKE_PHRASES
     private val VN_WAKE_CANDIDATES: List<String> = listOf(
         AssistantConfig.WAKE_PHRASE_VI,
-        "chợ lý đâu"
+        "chợ lý đâu",
+        "trợ lý đây",
+        "chợ lý đây",
+        "trợ lí đâu",
+        "chợ lí đâu"
     )
 
     private val PHRASE_SPLIT_REGEX = Regex("[,\\n]+")
     private val WHITESPACE_REGEX = Regex("\\s+")
     private val json = Json { ignoreUnknownKeys = true }
 
-    private const val FINAL_MIN_ASSISTANT_CONF = 0.72f
-    private const val FINAL_MIN_ASSISTANT_DUR_SEC = 0.30f
-    private const val FINAL_MAX_WORD_GAP_SEC = 0.65f
+    private const val FINAL_MIN_ASSISTANT_CONF = 0.55f
+    private const val FINAL_MIN_ASSISTANT_DUR_SEC = 0.20f
+    private const val FINAL_MAX_WORD_GAP_SEC = 0.90f
 
-    private const val PARTIAL_MIN_ASSISTANT_CONF = 0.82f
-    private const val PARTIAL_MIN_ASSISTANT_DUR_SEC = 0.38f
-    private const val PARTIAL_MAX_WORD_GAP_SEC = 0.55f
+    private const val PARTIAL_MIN_ASSISTANT_CONF = 0.62f
+    private const val PARTIAL_MIN_ASSISTANT_DUR_SEC = 0.24f
+    private const val PARTIAL_MAX_WORD_GAP_SEC = 0.80f
 
     fun parsePhrases(raw: String): List<String> =
         raw.split(PHRASE_SPLIT_REGEX)

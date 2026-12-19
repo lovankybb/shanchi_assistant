@@ -453,8 +453,8 @@ class VoskWakeWordEngine {
         private const val BYTES_PER_SAMPLE = 2
         private const val WAKE_COOLDOWN_MS = 2_000L
         private const val VN_WAKE_GRAMMAR =
-            """["trợ lý đâu", "chợ lý đâu", "[unk]"]"""
+            """["trợ lý đâu", "chợ lý đâu", "chờ lý đâu", "trở lý đâu", "chở lý đâu", "trợ lý đầu", "chợ lý đầu", "chờ lý đầu", "trở lý đầu", "trợ lý đây", "chợ lý đây", "trợ lý đau", "chợ lý đau", "trợ ly đâu", "chợ ly đâu", "[unk]"]"""
         private const val EN_WAKE_GRAMMAR =
-            """["hey assistant", "hey", "hey there", "hey you", "hey google", "hey siri", "hello", "hi", "okay", "yes", "no", "thank you", "[unk]"]"""
+            """["hey assistant", "hey there", "hey you", "hello", "hi", "okay", "yes", "no", "thank you", "[unk]"]"""
     }
 }

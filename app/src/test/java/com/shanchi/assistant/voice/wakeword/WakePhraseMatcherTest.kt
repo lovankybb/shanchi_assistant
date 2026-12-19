@@ -166,6 +166,29 @@ class WakePhraseMatcherTest {
         """.trimIndent()
         assertEquals(false, WakePhraseMatcher.verifyHeyAssistant(tooShort, isFinal = false).matched)
 
+        // Accepts normal/accented final and partial "hey assistant" with moderate confidence & brisk cadence
+        val accentedFinal = """
+            {
+              "result": [
+                {"conf": 0.75, "start": 0.40, "end": 0.68, "word": "hey"},
+                {"conf": 0.60, "start": 0.85, "end": 1.09, "word": "assistant"}
+              ],
+              "text": "hey assistant"
+            }
+        """.trimIndent()
+        assertEquals(true, WakePhraseMatcher.verifyHeyAssistant(accentedFinal, isFinal = true).matched)
+
+        val responsivePartial = """
+            {
+              "partial_result": [
+                {"conf": 0.80, "start": 0.40, "end": 0.65, "word": "hey"},
+                {"conf": 0.66, "start": 0.72, "end": 0.99, "word": "assistant"}
+              ],
+              "partial": "hey assistant"
+            }
+        """.trimIndent()
+        assertEquals(true, WakePhraseMatcher.verifyHeyAssistant(responsivePartial, isFinal = false).matched)
+
         // Rejects bare "hey"
         val bareHey = """{"result": [{"conf": 0.95, "start": 0.50, "end": 0.80, "word": "hey"}], "text": "hey"}"""
         assertEquals(false, WakePhraseMatcher.verifyHeyAssistant(bareHey, isFinal = true).matched)
@@ -175,6 +198,10 @@ class WakePhraseMatcherTest {
     fun matchVnTroLyDauAcceptsChoLyDauPhoneticVariantAndRejectsPartial() {
         assertEquals("trợ lý đâu", WakePhraseMatcher.matchVnTroLyDau("trợ lý đâu"))
         assertEquals("trợ lý đâu", WakePhraseMatcher.matchVnTroLyDau("chợ lý đâu"))
+        assertEquals("trợ lý đâu", WakePhraseMatcher.matchVnTroLyDau("chờ lý đầu"))
+        assertEquals("trợ lý đâu", WakePhraseMatcher.matchVnTroLyDau("trở lý đây"))
+        assertEquals("trợ lý đâu", WakePhraseMatcher.matchVnTroLyDau("chợ lý đây"))
+        assertEquals("trợ lý đâu", WakePhraseMatcher.matchVnTroLyDau("trợ ly đau"))
         assertNull(WakePhraseMatcher.matchVnTroLyDau("trợ lý"))
         assertNull(WakePhraseMatcher.matchVnTroLyDau("xin chào"))
     }
