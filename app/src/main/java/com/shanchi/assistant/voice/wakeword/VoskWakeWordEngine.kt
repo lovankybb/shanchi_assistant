@@ -1,7 +1,9 @@
 package com.shanchi.assistant.voice.wakeword
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.util.Log
@@ -21,7 +23,12 @@ import org.vosk.Model
 import org.vosk.Recognizer
 import java.io.File
 
-class VoskWakeWordEngine {
+class VoskWakeWordEngine(
+    context: Context? = null
+) {
+
+    private val audioManager: AudioManager? =
+        context?.applicationContext?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
 
     private val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val callbackScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -299,11 +306,13 @@ class VoskWakeWordEngine {
                     maxPeakSinceLog = 0
                 }
 
+                val mediaPlaying = runCatching { audioManager?.isMusicActive == true }.getOrDefault(false)
                 val detected = processAudioChunk(
                     recognizers = recognizers,
                     buffer = buffer,
                     read = read,
                     phrases = phrases,
+                    mediaPlaying = mediaPlaying,
                     onPartialChanged = { idx, text ->
                         val clean = text.trim()
                         val key = "$idx:$clean"
@@ -363,6 +372,7 @@ class VoskWakeWordEngine {
         buffer: ShortArray,
         read: Int,
         phrases: List<String>,
+        mediaPlaying: Boolean,
         onPartialChanged: (Int, String) -> Unit
     ): String? {
         recognizers.forEachIndexed { index, slot ->
@@ -376,7 +386,11 @@ class VoskWakeWordEngine {
                 }
                 if (slot.isEnglish) {
                     if (phrases.any { it.equals("hey assistant", ignoreCase = true) }) {
-                        val check = WakePhraseMatcher.verifyHeyAssistant(finalJson, isFinal = true)
+                        val check = WakePhraseMatcher.verifyHeyAssistant(
+                            jsonStr = finalJson,
+                            isFinal = true,
+                            mediaPlaying = mediaPlaying
+                        )
                         if (check.reason != "text_mismatch") {
                             Log.i(TAG, "Vosk[$index] EN final check: matched=${check.matched} (${check.reason})")
                         }
@@ -398,7 +412,11 @@ class VoskWakeWordEngine {
             }
             if (slot.isEnglish) {
                 if (phrases.any { it.equals("hey assistant", ignoreCase = true) }) {
-                    val check = WakePhraseMatcher.verifyHeyAssistant(partialJson, isFinal = false)
+                    val check = WakePhraseMatcher.verifyHeyAssistant(
+                        jsonStr = partialJson,
+                        isFinal = false,
+                        mediaPlaying = mediaPlaying
+                    )
                     if (check.matched) {
                         Log.i(TAG, "Vosk[$index] EN partial check: matched=true (${check.reason})")
                         return "hey assistant"

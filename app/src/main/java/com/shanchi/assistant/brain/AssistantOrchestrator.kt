@@ -41,7 +41,10 @@ class AssistantOrchestrator(
     private val sttEngine: SpeechToTextEngine,
     private val ttsEngine: TextToSpeechEngine,
     private val contextSnapshotProvider: () -> LlmContext,
-    private val beforeStartMic: (suspend () -> Unit)? = null
+    private val beforeStartMic: (suspend () -> Unit)? = null,
+    private val beforeSpeak: (suspend () -> Unit)? = null,
+    private val onListeningEnded: (() -> Unit)? = null,
+    private val onSessionEnded: (() -> Unit)? = null
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val entryCounter = AtomicLong(1L)
@@ -53,6 +56,9 @@ class AssistantOrchestrator(
 
     private val _history = MutableStateFlow<List<ConversationEntry>>(emptyList())
     val history: StateFlow<List<ConversationEntry>> = _history.asStateFlow()
+
+    private val _ttsError = MutableStateFlow<String?>(null)
+    val ttsError: StateFlow<String?> = _ttsError.asStateFlow()
 
     private var activeJob: Job? = null
     private var wakeTriggeredSession: Boolean = false
@@ -78,10 +84,12 @@ class AssistantOrchestrator(
                     is VoiceListeningState.FinalResult -> {
                         Log.i("ShanchiOrch", "Final transcript: ${listeningState.text}")
                         wakeTriggeredSession = false
+                        onListeningEnded?.invoke()
                         handleCommand(listeningState.text)
                     }
                     is VoiceListeningState.Error -> {
                         Log.w("ShanchiOrch", "STT error (${listeningState.code}): ${listeningState.userMessage}")
+                        onListeningEnded?.invoke()
                         if (_state.value is AssistantState.Listening) {
                             val isNoSpeechTimeout = listeningState.code in NO_SPEECH_ERROR_CODES
                             if (wakeTriggeredSession && isNoSpeechTimeout) {
@@ -91,6 +99,7 @@ class AssistantOrchestrator(
                                 wakeTriggeredSession = false
                                 _state.value = AssistantState.Error(listeningState.userMessage)
                             }
+                            onSessionEnded?.invoke()
                         }
                     }
                 }
@@ -180,10 +189,38 @@ class AssistantOrchestrator(
         sttEngine.cancel()
         ttsEngine.stop()
         _state.value = AssistantState.Idle
+        onSessionEnded?.invoke()
     }
 
     fun clearHistory() {
         _history.value = emptyList()
+    }
+
+    fun clearTtsError() {
+        _ttsError.value = null
+    }
+
+    fun speakMessage(text: String) {
+        val clean = text.trim()
+        if (clean.isBlank()) return
+        cancelActive()
+        _ttsError.value = null
+        activeJob = scope.launch {
+            val config = settingsRepository.currentConfig()
+            beforeSpeak?.invoke()
+            _state.value = AssistantState.Speaking(clean)
+            try {
+                val spoken = ttsEngine.speak(clean, config.speechLanguage)
+                if (!spoken) {
+                    _ttsError.value = ttsEngine.lastError.value
+                }
+            } finally {
+                if (_state.value is AssistantState.Speaking) {
+                    _state.value = AssistantState.Idle
+                }
+                onSessionEnded?.invoke()
+            }
+        }
     }
 
     private fun handleCommand(transcript: String) {
@@ -256,7 +293,11 @@ class AssistantOrchestrator(
                         confirmation = decision.confirmation
                     )
                     if (config.ttsEnabled) {
-                        ttsEngine.speak(decision.confirmation.prompt, config.speechLanguage)
+                        beforeSpeak?.invoke()
+                        val spoken = ttsEngine.speak(decision.confirmation.prompt, config.speechLanguage)
+                        if (!spoken) {
+                            _ttsError.value = ttsEngine.lastError.value
+                        }
                     }
                     return
                 }
@@ -287,10 +328,16 @@ class AssistantOrchestrator(
 
     private suspend fun speakAndFinish(text: String, config: AssistantConfig, isError: Boolean = false) {
         if (config.ttsEnabled && text.isNotBlank()) {
+            _ttsError.value = null
+            beforeSpeak?.invoke()
             _state.value = AssistantState.Speaking(text)
-            ttsEngine.speak(text, config.speechLanguage)
+            val spoken = ttsEngine.speak(text, config.speechLanguage)
+            if (!spoken) {
+                _ttsError.value = ttsEngine.lastError.value
+            }
         }
         _state.value = if (isError) AssistantState.Error(text) else AssistantState.Idle
+        onSessionEnded?.invoke()
     }
 
     private fun buildLlmProvider(config: AssistantConfig): LlmProvider = when (config.providerType) {

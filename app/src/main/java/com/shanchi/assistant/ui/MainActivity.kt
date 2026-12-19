@@ -1,19 +1,24 @@
 package com.shanchi.assistant.ui
 
 import android.Manifest
+import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.GraphicEq
@@ -62,6 +67,16 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.light(
+                AndroidColor.TRANSPARENT,
+                AndroidColor.TRANSPARENT
+            ),
+            navigationBarStyle = SystemBarStyle.light(
+                AndroidColor.WHITE,
+                AndroidColor.WHITE
+            )
+        )
         super.onCreate(savedInstanceState)
         val container = (application as ShanchiApp).container
 
@@ -74,11 +89,13 @@ class MainActivity : ComponentActivity() {
                 val assistantState by container.orchestrator.state.collectAsState()
                 val audioLevel by container.orchestrator.audioLevel.collectAsState()
                 val history by container.orchestrator.history.collectAsState()
+                val ttsError by container.orchestrator.ttsError.collectAsState()
                 val config by container.settingsRepository.configFlow.collectAsState(initial = AssistantConfig())
                 val overlayRunning by FloatingOverlayService.isRunning.collectAsState()
                 val wakeWordState by container.wakeWordController.state.collectAsState()
                 val modelInstallStates by container.wakeWordModelManager.installStates.collectAsState()
                 val ttsVietnameseReady by container.ttsEngine.isVietnameseAvailable.collectAsState()
+                val systemTtsVietnameseReady by container.ttsEngine.systemVietnameseAvailable.collectAsState()
 
                 var selectedTab by remember { mutableIntStateOf(0) }
                 var permissionStatus by remember { mutableStateOf(PermissionHelper.checkStatus(context)) }
@@ -167,6 +184,7 @@ class MainActivity : ComponentActivity() {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .statusBarsPadding()
                                 .padding(horizontal = 20.dp, vertical = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
@@ -221,47 +239,19 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 ) { innerPadding ->
-                    Box(modifier = Modifier.padding(innerPadding)) {
+                    Box(
+                        modifier = Modifier
+                            .padding(innerPadding)
+                            .imePadding()
+                    ) {
                         if (selectedTab == 0) {
                             HomeScreen(
                                 assistantState = assistantState,
-                                config = config,
                                 history = history,
-                                permissionStatus = permissionStatus,
-                                overlayRunning = overlayRunning,
                                 wakeWordState = wakeWordState,
-                                modelInstallStates = modelInstallStates,
-                                ttsVietnameseReady = ttsVietnameseReady,
-                                speechServiceInfo = speechServiceInfo,
                                 audioLevel = audioLevel,
-                                onToggleWakeWord = { enable ->
-                                    scope.launch {
-                                        container.settingsRepository.updateConfig {
-                                            it.copy(wakeWordEnabled = enable)
-                                        }
-                                    }
-                                    if (enable && !permissionStatus.recordAudio) {
-                                        wakeAudioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                    }
-                                },
-                                onDownloadMissingModels = {
-                                    container.wakeWordModelManager
-                                        .missingLangs(config.wakeWordModelMode)
-                                        .forEach { lang ->
-                                            container.wakeWordModelManager.downloadModel(lang)
-                                        }
-                                },
-                                onEnableBilingualForAssistant = {
-                                    if (container.wakeWordModelManager.getModelDir(WakeWordModelLang.EN) == null) {
-                                        container.wakeWordModelManager.downloadModel(WakeWordModelLang.EN)
-                                    }
-                                    scope.launch {
-                                        container.settingsRepository.updateConfig {
-                                            it.copy(wakeWordModelMode = WakeWordModelMode.AUTO)
-                                        }
-                                    }
-                                },
-                                onOpenSettingsTab = { selectedTab = 1 },
+                                ttsError = ttsError,
+                                onDismissTtsError = { container.orchestrator.clearTtsError() },
                                 onVoiceClick = {
                                     if (!permissionStatus.recordAudio) {
                                         audioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
@@ -273,6 +263,19 @@ class MainActivity : ComponentActivity() {
                                 onConfirmPending = { container.orchestrator.confirmPending() },
                                 onRejectPending = { container.orchestrator.rejectPending() },
                                 onSubmitText = { container.orchestrator.submitTextCommand(it) },
+                                onSpeakReply = { container.orchestrator.speakMessage(it) },
+                                onClearHistory = { container.orchestrator.clearHistory() }
+                            )
+                        } else {
+                            SettingsScreen(
+                                config = config,
+                                permissionStatus = permissionStatus,
+                                overlayRunning = overlayRunning,
+                                wakeWordState = wakeWordState,
+                                modelInstallStates = modelInstallStates,
+                                ttsVietnameseReady = ttsVietnameseReady,
+                                systemTtsVietnameseReady = systemTtsVietnameseReady,
+                                speechServiceInfo = speechServiceInfo,
                                 onToggleOverlay = { enable ->
                                     if (enable) {
                                         if (!Settings.canDrawOverlays(context)) {
@@ -284,32 +287,16 @@ class MainActivity : ComponentActivity() {
                                         FloatingOverlayService.stop(context)
                                     }
                                 },
-                                onClearHistory = { container.orchestrator.clearHistory() },
-                                onRequestAudio = {
-                                    audioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                },
-                                onRequestNotifications = {
-                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                        notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                    }
-                                },
-                                onOpenOverlay = { PermissionHelper.openOverlaySettings(context) },
-                                onOpenAccessibility = { PermissionHelper.openAccessibilitySettings(context) },
-                                onOpenWriteSettings = { PermissionHelper.openWriteSettings(context) },
-                                onOpenAppDetails = { PermissionHelper.openAppDetails(context) },
-                                onOpenTtsSettings = { PermissionHelper.openTtsSettings(context) },
-                                onSwitchToAutoStt = {
+                                onToggleWakeWord = { enable ->
                                     scope.launch {
                                         container.settingsRepository.updateConfig {
-                                            it.copy(sttMode = SttMode.AUTO)
+                                            it.copy(wakeWordEnabled = enable)
                                         }
                                     }
-                                }
-                            )
-                        } else {
-                            SettingsScreen(
-                                config = config,
-                                modelInstallStates = modelInstallStates,
+                                    if (enable && !permissionStatus.recordAudio) {
+                                        wakeAudioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    }
+                                },
                                 onDownloadModel = { lang ->
                                     container.wakeWordModelManager.downloadModel(lang)
                                     scope.launch {
@@ -331,12 +318,94 @@ class MainActivity : ComponentActivity() {
                                 onDeleteModel = { lang ->
                                     container.wakeWordModelManager.deleteModel(lang)
                                 },
-                                onSave = { updated ->
-                                    scope.launch {
-                                        container.settingsRepository.updateConfig { updated }
+                                onDownloadMissingModels = {
+                                    container.wakeWordModelManager
+                                        .missingLangs(config.wakeWordModelMode)
+                                        .forEach { lang ->
+                                            container.wakeWordModelManager.downloadModel(lang)
+                                        }
+                                },
+                                onEnableBilingualForAssistant = {
+                                    if (container.wakeWordModelManager.getModelDir(WakeWordModelLang.EN) == null) {
+                                        container.wakeWordModelManager.downloadModel(WakeWordModelLang.EN)
                                     }
-                                    if (updated.wakeWordEnabled && !permissionStatus.recordAudio) {
-                                        wakeAudioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    scope.launch {
+                                        container.settingsRepository.updateConfig {
+                                            it.copy(wakeWordModelMode = WakeWordModelMode.AUTO)
+                                        }
+                                    }
+                                },
+                                onRequestAudio = {
+                                    audioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                },
+                                onRequestNotifications = {
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                        notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    }
+                                },
+                                onOpenOverlay = { PermissionHelper.openOverlaySettings(context) },
+                                onOpenAccessibility = { PermissionHelper.openAccessibilitySettings(context) },
+                                onOpenWriteSettings = { PermissionHelper.openWriteSettings(context) },
+                                onOpenAppDetails = { PermissionHelper.openAppDetails(context) },
+                                onOpenTtsSettings = { PermissionHelper.openTtsSettings(context) },
+                                onSwitchToAutoStt = {
+                                    scope.launch {
+                                        container.settingsRepository.updateConfig {
+                                            it.copy(sttMode = SttMode.AUTO)
+                                        }
+                                    }
+                                },
+                                onToggleTtsEnabled = { enabled ->
+                                    if (!enabled) {
+                                        container.ttsEngine.stop()
+                                    }
+                                    scope.launch {
+                                        container.settingsRepository.updateConfig {
+                                            it.copy(ttsEnabled = enabled)
+                                        }
+                                    }
+                                },
+                                onTestTts = { draft ->
+                                    val sample = if (draft.speechLanguage.startsWith("en")) {
+                                        "Hello! I am Shanchi, your voice assistant."
+                                    } else {
+                                        "Xin chào, mình là Shanchi, trợ lý giọng nói của bạn."
+                                    }
+                                    container.orchestrator.cancelActive()
+                                    container.audioFocusManager.acquire()
+                                    try {
+                                        val ok = container.ttsEngine.speakWithConfig(
+                                            text = sample,
+                                            languageTag = draft.speechLanguage,
+                                            config = draft
+                                        )
+                                        if (ok) {
+                                            Result.success("Đã phát giọng nói thử nghiệm thành công!")
+                                        } else {
+                                            Result.failure(
+                                                IllegalStateException(
+                                                    container.ttsEngine.lastError.value
+                                                        ?: "Không phát được giọng nói. Kiểm tra gói TTS tiếng Việt hoặc API Key Gemini/OpenAI."
+                                                )
+                                            )
+                                        }
+                                    } finally {
+                                        container.audioFocusManager.release()
+                                    }
+                                },
+                                onSave = { updated ->
+                                    runCatching {
+                                        if (updated.providerType == LlmProviderType.OPENAI_COMPATIBLE) {
+                                            val url = updated.openAiBaseUrl.trim()
+                                            require(url.startsWith("http://") || url.startsWith("https://")) {
+                                                "Base URL của OpenAI phải bắt đầu bằng http:// hoặc https://."
+                                            }
+                                        }
+                                        container.settingsRepository.updateConfig { updated }
+                                        if (updated.wakeWordEnabled && !permissionStatus.recordAudio) {
+                                            wakeAudioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                        }
+                                        "Cài đặt mới đã được lưu và áp dụng."
                                     }
                                 }
                             )

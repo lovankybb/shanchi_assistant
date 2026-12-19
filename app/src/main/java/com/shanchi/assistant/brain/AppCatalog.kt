@@ -2,6 +2,8 @@ package com.shanchi.assistant.brain
 
 import android.content.Context
 import android.content.Intent
+import com.shanchi.assistant.execution.BackgroundActivityLauncher
+import com.shanchi.assistant.execution.LaunchOutcome
 
 data class InstalledApp(
     val packageName: String,
@@ -126,10 +128,17 @@ class AppCatalog(private val context: Context) {
             ?: AppNameMatcher.findBestMatch(query, getInstalledApps(forceRefresh = true))
     }
 
-    fun launchApp(app: InstalledApp): Boolean {
+    fun launchApp(app: InstalledApp): Boolean =
+        launchAppDetailed(app).launched
+
+    fun launchAppDetailed(app: InstalledApp): LaunchOutcome {
         val launchIntent = context.packageManager.getLaunchIntentForPackage(app.packageName)
-            ?: return false
-        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        return runCatching { context.startActivity(launchIntent) }.isSuccess
+            ?: return LaunchOutcome(launched = false)
+        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+        return BackgroundActivityLauncher.launch(
+            context = context,
+            intent = launchIntent,
+            actionLabel = "mở ${app.label}"
+        )
     }
 }

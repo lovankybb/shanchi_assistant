@@ -25,6 +25,12 @@ enum class SttMode(val label: String) {
     CLOUD_AUDIO("Thu âm trực tiếp → Cloud STT (Gemini / Whisper)")
 }
 
+enum class TtsMode(val label: String) {
+    AUTO("Tự động (Ưu tiên Hệ thống, fallback Cloud TTS)"),
+    SYSTEM("Hệ thống (Android TTS)"),
+    CLOUD("Cloud TTS (Gemini / OpenAI)")
+}
+
 enum class WakeWordModelMode(val label: String) {
     AUTO("Tự động (dùng tất cả model đã tải)"),
     VIETNAMESE("Chỉ Tiếng Việt (~32 MB)"),
@@ -84,6 +90,8 @@ data class AssistantConfig(
     val speechLanguage: String = "vi-VN",
     val sttMode: SttMode = SttMode.AUTO,
     val ttsEnabled: Boolean = true,
+    val ttsMode: TtsMode = TtsMode.AUTO,
+    val cloudTtsVoice: String = DEFAULT_CLOUD_TTS_VOICE,
     val preferLocalRouter: Boolean = true,
     val wakeWordEnabled: Boolean = false,
     val wakeWordBackgroundEnabled: Boolean = true,
@@ -95,6 +103,8 @@ data class AssistantConfig(
 ) {
     companion object {
         const val DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+        const val DEFAULT_CLOUD_TTS_VOICE = "Kore"
+        val CLOUD_TTS_VOICES = listOf("Kore", "Aoede", "Puck", "Charon", "Zephyr")
         const val WAKE_PHRASE_VI = "trợ lý đâu"
         const val WAKE_PHRASE_EN = "hey assistant"
         val FIXED_WAKE_PHRASES = listOf(WAKE_PHRASE_VI, WAKE_PHRASE_EN)

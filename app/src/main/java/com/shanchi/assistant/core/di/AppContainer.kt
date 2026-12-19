@@ -14,13 +14,17 @@ import com.shanchi.assistant.execution.ToolRegistry
 import com.shanchi.assistant.execution.tools.CoreTools
 import com.shanchi.assistant.voice.AndroidSpeechToTextEngine
 import com.shanchi.assistant.voice.AndroidTextToSpeechEngine
+import com.shanchi.assistant.voice.AssistantAudioFocusManager
 import com.shanchi.assistant.voice.CloudAudioSttEngine
+import com.shanchi.assistant.voice.CloudTtsEngine
 import com.shanchi.assistant.voice.HybridSpeechToTextEngine
+import com.shanchi.assistant.voice.HybridTextToSpeechEngine
 import com.shanchi.assistant.voice.SpeechToTextEngine
 import com.shanchi.assistant.voice.wakeword.VoskWakeWordEngine
 import com.shanchi.assistant.voice.wakeword.WakeWordBeepPlayer
 import com.shanchi.assistant.voice.wakeword.WakeWordController
 import com.shanchi.assistant.voice.wakeword.WakeWordModelManager
+import kotlinx.coroutines.delay
 
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
@@ -54,11 +58,22 @@ class AppContainer(context: Context) {
         cloudEngine = cloudSttEngine,
         configProvider = { settingsRepository.currentConfig() }
     )
-    val ttsEngine = AndroidTextToSpeechEngine(appContext)
+    val systemTtsEngine = AndroidTextToSpeechEngine(appContext)
+    val cloudTtsEngine = CloudTtsEngine(
+        context = appContext,
+        configProvider = { settingsRepository.currentConfig() }
+    )
+    val ttsEngine = HybridTextToSpeechEngine(
+        systemEngine = systemTtsEngine,
+        cloudEngine = cloudTtsEngine,
+        configProvider = { settingsRepository.currentConfig() },
+        configFlow = settingsRepository.configFlow
+    )
+    val audioFocusManager = AssistantAudioFocusManager(appContext)
 
     val wakeWordModelManager = WakeWordModelManager(appContext)
     private val wakeWordBeepPlayer = WakeWordBeepPlayer()
-    private val wakeWordEngine = VoskWakeWordEngine()
+    private val wakeWordEngine = VoskWakeWordEngine(appContext)
 
     lateinit var wakeWordController: WakeWordController
         private set
@@ -72,9 +87,22 @@ class AppContainer(context: Context) {
         sttEngine = sttEngine,
         ttsEngine = ttsEngine,
         beforeStartMic = {
+            audioFocusManager.acquire()
             if (::wakeWordController.isInitialized) {
                 wakeWordController.pauseAndReleaseMic()
             }
+            // Allow ~150ms for AudioFocus-aware players (YouTube/Spotify) to pause before fallback mute
+            delay(150L)
+            audioFocusManager.muteStubbornMediaIfNeeded()
+        },
+        beforeSpeak = {
+            audioFocusManager.acquire()
+        },
+        onListeningEnded = {
+            audioFocusManager.restoreStubbornMediaIfMuted()
+        },
+        onSessionEnded = {
+            audioFocusManager.release()
         },
         contextSnapshotProvider = {
             val status = PermissionHelper.checkStatus(appContext)
@@ -97,6 +125,8 @@ class AppContainer(context: Context) {
             beepPlayer = wakeWordBeepPlayer,
             engine = wakeWordEngine,
             assistantState = orchestrator.state,
+            onAcquireAudioFocus = { audioFocusManager.acquire() },
+            onReleaseAudioFocus = { audioFocusManager.release() },
             onTriggerCommand = { orchestrator.startVoiceCommandFromWakeWord() }
         )
     }

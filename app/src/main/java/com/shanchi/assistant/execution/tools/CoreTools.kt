@@ -68,11 +68,11 @@ object CoreTools {
                 ?: return ToolResult(name, false, "Mình chưa nghe rõ tên ứng dụng bạn muốn mở.")
             val app = appCatalog.findApp(query)
                 ?: return ToolResult(name, false, "Mình chưa tìm thấy ứng dụng '$query' trên máy.")
-            val ok = appCatalog.launchApp(app)
-            return if (ok) {
-                ToolResult(name, true, "Đang mở ${app.label}.")
-            } else {
-                ToolResult(name, false, "Không thể mở ứng dụng ${app.label}.")
+            val outcome = appCatalog.launchAppDetailed(app)
+            return when {
+                outcome.launched -> ToolResult(name, true, "Đang mở ${app.label}.")
+                outcome.userMessage != null -> ToolResult(name, false, outcome.userMessage)
+                else -> ToolResult(name, false, "Không thể mở ứng dụng ${app.label}.")
             }
         }
     }
@@ -107,12 +107,12 @@ object CoreTools {
             val hour = args.int("hour") ?: return ToolResult(name, false, "Thiếu giờ báo thức.")
             val minute = args.int("minute") ?: 0
             val label = args.str("label")
-            val ok = intentExecutor.setAlarm(hour, minute, label)
+            val outcome = intentExecutor.setAlarmDetailed(hour, minute, label)
             val formatted = String.format("%02d:%02d", hour.coerceIn(0, 23), minute.coerceIn(0, 59))
-            return if (ok) {
-                ToolResult(name, true, "Đã đặt báo thức lúc $formatted.")
-            } else {
-                ToolResult(name, false, "Không mở được ứng dụng đồng hồ để đặt báo thức.")
+            return when {
+                outcome.launched -> ToolResult(name, true, "Đã đặt báo thức lúc $formatted.")
+                outcome.userMessage != null -> ToolResult(name, false, outcome.userMessage)
+                else -> ToolResult(name, false, "Không mở được ứng dụng đồng hồ để đặt báo thức.")
             }
         }
     }
@@ -140,12 +140,12 @@ object CoreTools {
             val seconds = args.int("seconds")?.takeIf { it > 0 }
                 ?: return ToolResult(name, false, "Số giây hẹn giờ chưa hợp lệ.")
             val label = args.str("label")
-            val ok = intentExecutor.setTimer(seconds, label)
+            val outcome = intentExecutor.setTimerDetailed(seconds, label)
             val human = formatDuration(seconds)
-            return if (ok) {
-                ToolResult(name, true, "Đã đặt hẹn giờ $human.")
-            } else {
-                ToolResult(name, false, "Không mở được ứng dụng đồng hồ để hẹn giờ.")
+            return when {
+                outcome.launched -> ToolResult(name, true, "Đã đặt hẹn giờ $human.")
+                outcome.userMessage != null -> ToolResult(name, false, outcome.userMessage)
+                else -> ToolResult(name, false, "Không mở được ứng dụng đồng hồ để hẹn giờ.")
             }
         }
 
@@ -296,11 +296,11 @@ object CoreTools {
 
         override suspend fun execute(args: JsonObject): ToolResult {
             val query = args.str("query") ?: return ToolResult(name, false, "Thiếu từ khóa tìm kiếm.")
-            val ok = intentExecutor.webSearch(query)
-            return if (ok) {
-                ToolResult(name, true, "Đang tìm kiếm '$query'.")
-            } else {
-                ToolResult(name, false, "Không mở được công cụ tìm kiếm.")
+            val outcome = intentExecutor.webSearchDetailed(query)
+            return when {
+                outcome.launched -> ToolResult(name, true, "Đang tìm kiếm '$query'.")
+                outcome.userMessage != null -> ToolResult(name, false, outcome.userMessage)
+                else -> ToolResult(name, false, "Không mở được công cụ tìm kiếm.")
             }
         }
     }
@@ -364,11 +364,11 @@ object CoreTools {
             val message = args.str("message")
                 ?: return ToolResult(name, false, "Mình chưa có nội dung tin nhắn.")
             val number = args.str("phoneNumber")
-            val ok = intentExecutor.draftSms(number, message)
-            return if (ok) {
-                ToolResult(name, true, "Đã mở màn hình soạn tin nhắn.")
-            } else {
-                ToolResult(name, false, "Không mở được ứng dụng tin nhắn.")
+            val outcome = intentExecutor.draftSmsDetailed(number, message)
+            return when {
+                outcome.launched -> ToolResult(name, true, "Đã mở màn hình soạn tin nhắn.")
+                outcome.userMessage != null -> ToolResult(name, false, outcome.userMessage)
+                else -> ToolResult(name, false, "Không mở được ứng dụng tin nhắn.")
             }
         }
     }

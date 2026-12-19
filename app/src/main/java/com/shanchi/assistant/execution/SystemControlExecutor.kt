@@ -68,11 +68,13 @@ class SystemControlExecutor(private val context: Context) {
     fun setBrightness(percent: Int): Pair<Boolean, String> {
         val clamped = percent.coerceIn(0, 100)
         if (!Settings.System.canWrite(context)) {
-            runCatching {
-                val intent = Intent(Settings.ACTION_DISPLAY_SETTINGS)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                context.startActivity(intent)
-            }
+            val intent = Intent(Settings.ACTION_DISPLAY_SETTINGS)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            BackgroundActivityLauncher.launch(
+                context = context,
+                intent = intent,
+                actionLabel = "mở cài đặt hiển thị"
+            )
             return false to "Bạn cần cấp quyền sửa cài đặt hệ thống để chỉnh độ sáng tự động. Mình đã mở cài đặt hiển thị."
         }
         val value = ((clamped / 100f) * 255f).roundToInt().coerceIn(1, 255)

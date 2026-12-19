@@ -1,5 +1,6 @@
 package com.shanchi.assistant.voice
 
+import android.speech.SpeechRecognizer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -54,6 +55,15 @@ class CloudAudioSttParserTest {
     }
 
     @Test
+    fun identifiesFallbackEligibleSystemSttErrors() {
+        assertTrue(HybridSpeechToTextEngine.isFallbackEligibleSystemError(SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE))
+        assertTrue(HybridSpeechToTextEngine.isFallbackEligibleSystemError(SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED))
+        assertTrue(HybridSpeechToTextEngine.isFallbackEligibleSystemError(SpeechRecognizer.ERROR_CLIENT))
+        assertFalse(HybridSpeechToTextEngine.isFallbackEligibleSystemError(SpeechRecognizer.ERROR_NO_MATCH))
+        assertFalse(HybridSpeechToTextEngine.isFallbackEligibleSystemError(SpeechRecognizer.ERROR_SPEECH_TIMEOUT))
+    }
+
+    @Test
     fun adaptiveSpeechDetectorDetectsSpeechAndSilenceTimeout() {
         val vad = CloudAudioSttEngine.AdaptiveSpeechDetector(
             silenceTimeoutMs = 1_800L,
@@ -71,6 +81,26 @@ class CloudAudioSttParserTest {
         assertEquals(CloudAudioSttEngine.VadDecision.Continue, vad.onChunk(130.0, 3_100L, start))
         // Silence >= 1800ms triggers StopSilence
         assertTrue(vad.onChunk(130.0, 3_250L, start) is CloudAudioSttEngine.VadDecision.StopSilence)
+    }
+
+    @Test
+    fun adaptiveSpeechDetectorIgnoresInitialSpeakerFadeOutTail() {
+        val vad = CloudAudioSttEngine.AdaptiveSpeechDetector(
+            silenceTimeoutMs = 1_800L,
+            maxDurationMs = 15_000L,
+            noSpeechTimeoutMs = 5_000L,
+            minRecordMs = 600L
+        )
+        val start = 0L
+        // First 200ms carries loud fading speaker audio right after AudioFocus
+        assertEquals(CloudAudioSttEngine.VadDecision.Continue, vad.onChunk(1_600.0, 100L, start))
+        assertEquals(CloudAudioSttEngine.VadDecision.Continue, vad.onChunk(900.0, 200L, start))
+        assertFalse(vad.hasDetectedSpeech)
+        // Baseline settles cleanly once speaker fades, allowing subsequent soft voice to trigger
+        assertEquals(CloudAudioSttEngine.VadDecision.Continue, vad.onChunk(140.0, 300L, start))
+        assertTrue(vad.noiseFloorRms <= 180.0)
+        assertEquals(CloudAudioSttEngine.VadDecision.Continue, vad.onChunk(450.0, 400L, start))
+        assertEquals(CloudAudioSttEngine.VadDecision.SpeechStarted, vad.onChunk(480.0, 500L, start))
     }
 
     @Test

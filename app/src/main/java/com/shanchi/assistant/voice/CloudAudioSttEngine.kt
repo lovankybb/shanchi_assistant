@@ -496,7 +496,8 @@ class CloudAudioSttEngine(
         private val silenceTimeoutMs: Long,
         private val maxDurationMs: Long,
         private val noSpeechTimeoutMs: Long,
-        private val minRecordMs: Long = MIN_RECORD_MS
+        private val minRecordMs: Long = MIN_RECORD_MS,
+        private val calibrationSkipChunks: Int = CALIBRATION_SKIP_CHUNKS
     ) {
         var noiseFloorRms: Double = -1.0
             private set
@@ -504,11 +505,20 @@ class CloudAudioSttEngine(
             private set
         private var lastSpeechMs: Long = 0L
         private var consecutiveSpeechHits: Int = 0
+        private var chunkCount: Int = 0
 
         fun onChunk(rms: Double, nowMs: Long, startMs: Long): VadDecision {
             val elapsed = nowMs - startMs
+            chunkCount++
+            // Ignore fading-out speaker tail in the first ~200ms right after acquiring AudioFocus
+            if (chunkCount <= calibrationSkipChunks && noiseFloorRms < 0.0 && rms > INITIAL_TAIL_RMS_CAP) {
+                if (elapsed >= noSpeechTimeoutMs) {
+                    return VadDecision.StopNoSpeech(elapsed)
+                }
+                return VadDecision.Continue
+            }
             if (noiseFloorRms < 0.0) {
-                noiseFloorRms = rms.coerceIn(60.0, 260.0)
+                noiseFloorRms = rms.coerceIn(60.0, 180.0)
             }
 
             val startThreshold = maxOf(MIN_SPEECH_RMS, noiseFloorRms * 2.1)
@@ -558,6 +568,8 @@ class CloudAudioSttEngine(
         private const val WAV_HEADER_SIZE = 44
         private const val MIN_RECORD_MS = 600L
         private const val MIN_AUDIO_BYTES = 1_600L
+        private const val CALIBRATION_SKIP_CHUNKS = 2
+        private const val INITIAL_TAIL_RMS_CAP = 260.0
         private const val MIN_SPEECH_RMS = 320.0
         private const val MIN_CONTINUE_RMS = 240.0
 

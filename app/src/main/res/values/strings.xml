@@ -7,7 +7,7 @@
     <string name="overlay_channel_name">Shanchi Bong bóng nổi</string>
     <string name="overlay_channel_description">Hiển thị khi bong bóng trợ lý giọng nói Shanchi đang hoạt động.</string>
     <string name="overlay_notification_title">Shanchi Assistant đang sẵn sàng</string>
-    <string name="overlay_notification_text">Chạm bong bóng nổi để ra lệnh bằng giọng nói.</string>
+    <string name="overlay_notification_text">Nói "Trợ lý đâu" hoặc "Hey assistant" để ra lệnh; chạm đúp bong bóng để mở Shanchi.</string>
     <string name="action_stop_overlay">Tắt bong bóng</string>
     <string name="wake_channel_name">Shanchi Lắng nghe rảnh tay</string>
     <string name="wake_channel_description">Hiển thị khi Shanchi đang chờ câu đánh thức trong nền.</string>

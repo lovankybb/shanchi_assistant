@@ -47,6 +47,11 @@ object WakePhraseMatcher {
     private const val PARTIAL_MIN_ASSISTANT_DUR_SEC = 0.24f
     private const val PARTIAL_MAX_WORD_GAP_SEC = 0.80f
 
+    private const val FINAL_MIN_ASSISTANT_CONF_MEDIA = 0.48f
+    private const val FINAL_MIN_ASSISTANT_DUR_MEDIA_SEC = 0.18f
+    private const val PARTIAL_MIN_ASSISTANT_CONF_MEDIA = 0.54f
+    private const val PARTIAL_MIN_ASSISTANT_DUR_MEDIA_SEC = 0.22f
+
     fun parsePhrases(raw: String): List<String> =
         raw.split(PHRASE_SPLIT_REGEX)
             .map { it.trim() }
@@ -80,8 +85,13 @@ object WakePhraseMatcher {
     /**
      * Strict verification for "hey assistant" so bare "hey" or short noise never triggers,
      * requiring a well-pronounced "assistant" token closely following "hey".
+     * When [mediaPlaying] is true, thresholds relax slightly to compensate for lower SNR.
      */
-    fun verifyHeyAssistant(jsonStr: String, isFinal: Boolean): EnWakeCheckResult {
+    fun verifyHeyAssistant(
+        jsonStr: String,
+        isFinal: Boolean,
+        mediaPlaying: Boolean = false
+    ): EnWakeCheckResult {
         val textKey = if (isFinal) "text" else "partial"
         val wordsKey = if (isFinal) "result" else "partial_result"
         val text = extractJsonText(jsonStr, textKey)
@@ -98,8 +108,18 @@ object WakePhraseMatcher {
             }
         }
 
-        val minConf = if (isFinal) FINAL_MIN_ASSISTANT_CONF else PARTIAL_MIN_ASSISTANT_CONF
-        val minDur = if (isFinal) FINAL_MIN_ASSISTANT_DUR_SEC else PARTIAL_MIN_ASSISTANT_DUR_SEC
+        val minConf = when {
+            isFinal && mediaPlaying -> FINAL_MIN_ASSISTANT_CONF_MEDIA
+            isFinal -> FINAL_MIN_ASSISTANT_CONF
+            mediaPlaying -> PARTIAL_MIN_ASSISTANT_CONF_MEDIA
+            else -> PARTIAL_MIN_ASSISTANT_CONF
+        }
+        val minDur = when {
+            isFinal && mediaPlaying -> FINAL_MIN_ASSISTANT_DUR_MEDIA_SEC
+            isFinal -> FINAL_MIN_ASSISTANT_DUR_SEC
+            mediaPlaying -> PARTIAL_MIN_ASSISTANT_DUR_MEDIA_SEC
+            else -> PARTIAL_MIN_ASSISTANT_DUR_SEC
+        }
         val maxGap = if (isFinal) FINAL_MAX_WORD_GAP_SEC else PARTIAL_MAX_WORD_GAP_SEC
 
         var bestRejection = "pair_not_found"

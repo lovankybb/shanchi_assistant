@@ -12,6 +12,7 @@ import com.shanchi.assistant.BuildConfig
 import com.shanchi.assistant.core.model.AssistantConfig
 import com.shanchi.assistant.core.model.LlmProviderType
 import com.shanchi.assistant.core.model.SttMode
+import com.shanchi.assistant.core.model.TtsMode
 import com.shanchi.assistant.core.model.WakeWordModelMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -31,6 +32,8 @@ class SettingsRepository(private val context: Context) {
         val SPEECH_LANGUAGE = stringPreferencesKey("speech_language")
         val STT_MODE = stringPreferencesKey("stt_mode")
         val TTS_ENABLED = booleanPreferencesKey("tts_enabled")
+        val TTS_MODE = stringPreferencesKey("tts_mode")
+        val CLOUD_TTS_VOICE = stringPreferencesKey("cloud_tts_voice")
         val PREFER_LOCAL_ROUTER = booleanPreferencesKey("prefer_local_router")
         val WAKE_WORD_ENABLED = booleanPreferencesKey("wake_word_enabled")
         val WAKE_WORD_BACKGROUND_ENABLED = booleanPreferencesKey("wake_word_background_enabled")
@@ -53,6 +56,10 @@ class SettingsRepository(private val context: Context) {
             ?.let { runCatching { SttMode.valueOf(it) }.getOrNull() }
             ?: SttMode.AUTO
 
+        val ttsMode = prefs[Keys.TTS_MODE]
+            ?.let { runCatching { TtsMode.valueOf(it) }.getOrNull() }
+            ?: TtsMode.AUTO
+
         val wakeWordModelMode = prefs[Keys.WAKE_WORD_MODEL_MODE]
             ?.let { runCatching { WakeWordModelMode.valueOf(it) }.getOrNull() }
             ?: WakeWordModelMode.AUTO
@@ -67,6 +74,8 @@ class SettingsRepository(private val context: Context) {
             speechLanguage = prefs[Keys.SPEECH_LANGUAGE].orEmpty().ifBlank { "vi-VN" },
             sttMode = sttMode,
             ttsEnabled = prefs[Keys.TTS_ENABLED] ?: true,
+            ttsMode = ttsMode,
+            cloudTtsVoice = prefs[Keys.CLOUD_TTS_VOICE].orEmpty().ifBlank { AssistantConfig.DEFAULT_CLOUD_TTS_VOICE },
             preferLocalRouter = prefs[Keys.PREFER_LOCAL_ROUTER] ?: true,
             wakeWordEnabled = prefs[Keys.WAKE_WORD_ENABLED] ?: false,
             wakeWordBackgroundEnabled = prefs[Keys.WAKE_WORD_BACKGROUND_ENABLED] ?: true,
@@ -98,6 +107,8 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.SPEECH_LANGUAGE] = updated.speechLanguage
             prefs[Keys.STT_MODE] = updated.sttMode.name
             prefs[Keys.TTS_ENABLED] = updated.ttsEnabled
+            prefs[Keys.TTS_MODE] = updated.ttsMode.name
+            prefs[Keys.CLOUD_TTS_VOICE] = updated.cloudTtsVoice.ifBlank { AssistantConfig.DEFAULT_CLOUD_TTS_VOICE }
             prefs[Keys.PREFER_LOCAL_ROUTER] = updated.preferLocalRouter
             prefs[Keys.WAKE_WORD_ENABLED] = updated.wakeWordEnabled
             prefs[Keys.WAKE_WORD_BACKGROUND_ENABLED] = updated.wakeWordBackgroundEnabled

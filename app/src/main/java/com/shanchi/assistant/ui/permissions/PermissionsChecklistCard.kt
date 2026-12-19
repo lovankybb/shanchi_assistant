@@ -88,7 +88,7 @@ fun PermissionsChecklistCard(
                 Column(modifier = Modifier.padding(top = 10.dp)) {
                     PermissionRow("Micro (Giọng nói)", status.recordAudio, onRequestAudio)
                     PermissionRow("Bong bóng nổi (Overlay)", status.overlay, onOpenOverlay)
-                    PermissionRow("Trợ năng (Back / Home / Chụp màn hình)", status.accessibility, onOpenAccessibility)
+                    PermissionRow("Trợ năng (Back / Home / Mở app khi chạy nền)", status.accessibility, onOpenAccessibility)
                     PermissionRow("Thông báo nền", status.notifications, onRequestNotifications)
                     PermissionRow("Chỉnh độ sáng (tùy chọn)", status.writeSettings, onOpenWriteSettings)
 

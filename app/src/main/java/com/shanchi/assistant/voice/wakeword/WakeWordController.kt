@@ -29,6 +29,8 @@ class WakeWordController(
     private val beepPlayer: WakeWordBeepPlayer,
     private val engine: VoskWakeWordEngine,
     private val assistantState: StateFlow<AssistantState>,
+    private val onAcquireAudioFocus: (() -> Unit)? = null,
+    private val onReleaseAudioFocus: (() -> Unit)? = null,
     private val onTriggerCommand: () -> Unit
 ) {
     sealed interface WakeWordState {
@@ -332,16 +334,22 @@ class WakeWordController(
 
             if (!shouldTrigger) return@launch
 
+            var triggeredCommand = false
             try {
+                onAcquireAudioFocus?.invoke()
                 if (beepEnabled) {
                     beepPlayer.playWakeBeep()
                 }
                 if (!released && !manualPause) {
+                    triggeredCommand = true
                     withContext(Dispatchers.Main.immediate) {
                         onTriggerCommand()
                     }
                 }
             } finally {
+                if (!triggeredCommand) {
+                    onReleaseAudioFocus?.invoke()
+                }
                 controllerMutex.withLock {
                     isTriggering = false
                     reconcileLocked()

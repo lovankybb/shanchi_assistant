@@ -12,6 +12,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -38,17 +39,26 @@ object GeminiHttpHelper {
         model: String,
         bodyJson: JsonObject,
         baseUrl: String = DEFAULT_BASE_URL,
-        client: OkHttpClient = sharedClient
+        client: OkHttpClient = sharedClient,
+        fallbackToDefaultOn404: Boolean = true,
+        onCallCreated: ((Call) -> Unit)? = null
     ): Result<String> {
         val primaryModel = AssistantConfig.normalizeGeminiModel(model)
-        val firstAttempt = callModelOnce(apiKey, primaryModel, bodyJson, baseUrl, client)
-        if (firstAttempt.isSuccess) return firstAttempt
+        val firstAttempt = callModelOnce(apiKey, primaryModel, bodyJson, baseUrl, client, onCallCreated)
+        if (firstAttempt.isSuccess || !fallbackToDefaultOn404) return firstAttempt
 
         val err = firstAttempt.exceptionOrNull()
         val isModelNotFound = err is GeminiHttpException && err.code == 404
         if (isModelNotFound && primaryModel != AssistantConfig.DEFAULT_GEMINI_MODEL) {
             Log.w(TAG, "Model $primaryModel returned 404, retrying with ${AssistantConfig.DEFAULT_GEMINI_MODEL}")
-            return callModelOnce(apiKey, AssistantConfig.DEFAULT_GEMINI_MODEL, bodyJson, baseUrl, client)
+            return callModelOnce(
+                apiKey,
+                AssistantConfig.DEFAULT_GEMINI_MODEL,
+                bodyJson,
+                baseUrl,
+                client,
+                onCallCreated
+            )
         }
         return firstAttempt
     }
@@ -58,7 +68,8 @@ object GeminiHttpHelper {
         model: String,
         bodyJson: JsonObject,
         baseUrl: String,
-        client: OkHttpClient
+        client: OkHttpClient,
+        onCallCreated: ((Call) -> Unit)?
     ): Result<String> {
         val url = "${baseUrl.trimEnd('/')}/v1beta/models/${model}:generateContent"
         val request = Request.Builder()
@@ -68,7 +79,9 @@ object GeminiHttpHelper {
             .build()
 
         return try {
-            client.newCall(request).execute().use { response ->
+            val call = client.newCall(request)
+            onCallCreated?.invoke(call)
+            call.execute().use { response ->
                 val raw = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
                     val apiMsg = parseErrorMessage(raw)

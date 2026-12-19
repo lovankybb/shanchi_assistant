@@ -189,6 +189,32 @@ class WakePhraseMatcherTest {
         """.trimIndent()
         assertEquals(true, WakePhraseMatcher.verifyHeyAssistant(responsivePartial, isFinal = false).matched)
 
+        // Relaxes slightly when media audio is actively playing, while still blocking very low conf
+        val mediaMixedFinal = """
+            {
+              "result": [
+                {"conf": 0.70, "start": 0.40, "end": 0.65, "word": "hey"},
+                {"conf": 0.50, "start": 0.78, "end": 0.98, "word": "assistant"}
+              ],
+              "text": "hey assistant"
+            }
+        """.trimIndent()
+        assertEquals(false, WakePhraseMatcher.verifyHeyAssistant(mediaMixedFinal, isFinal = true, mediaPlaying = false).matched)
+        assertEquals(true, WakePhraseMatcher.verifyHeyAssistant(mediaMixedFinal, isFinal = true, mediaPlaying = true).matched)
+
+        val mediaMixedPartial = """
+            {
+              "partial_result": [
+                {"conf": 0.70, "start": 0.40, "end": 0.65, "word": "hey"},
+                {"conf": 0.56, "start": 0.74, "end": 0.97, "word": "assistant"}
+              ],
+              "partial": "hey assistant"
+            }
+        """.trimIndent()
+        assertEquals(false, WakePhraseMatcher.verifyHeyAssistant(mediaMixedPartial, isFinal = false, mediaPlaying = false).matched)
+        assertEquals(true, WakePhraseMatcher.verifyHeyAssistant(mediaMixedPartial, isFinal = false, mediaPlaying = true).matched)
+        assertEquals(false, WakePhraseMatcher.verifyHeyAssistant(lowConf, isFinal = true, mediaPlaying = true).matched)
+
         // Rejects bare "hey"
         val bareHey = """{"result": [{"conf": 0.95, "start": 0.50, "end": 0.80, "word": "hey"}], "text": "hey"}"""
         assertEquals(false, WakePhraseMatcher.verifyHeyAssistant(bareHey, isFinal = true).matched)
