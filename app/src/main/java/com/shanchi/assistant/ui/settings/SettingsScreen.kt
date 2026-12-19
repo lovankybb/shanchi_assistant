@@ -78,6 +78,7 @@ import com.shanchi.assistant.brain.llm.GeminiHttpHelper
 import com.shanchi.assistant.core.model.AssistantConfig
 import com.shanchi.assistant.core.model.BubbleStyle
 import com.shanchi.assistant.core.model.LlmProviderType
+import com.shanchi.assistant.core.model.MemorySessionTimeout
 import com.shanchi.assistant.core.model.SttMode
 import com.shanchi.assistant.core.model.TtsMode
 import com.shanchi.assistant.core.model.WakeWordModelMode
@@ -132,6 +133,7 @@ fun SettingsScreen(
     onOpenAppDetails: () -> Unit,
     onOpenTtsSettings: () -> Unit,
     onSwitchToAutoStt: () -> Unit,
+    onClearConversationMemory: () -> Unit,
     onToggleTtsEnabled: (Boolean) -> Unit,
     onTestTts: suspend (AssistantConfig) -> Result<String>,
     onSave: suspend (AssistantConfig) -> Result<String>
@@ -156,6 +158,10 @@ fun SettingsScreen(
     var commandSilenceTimeoutMs by remember { mutableLongStateOf(config.commandSilenceTimeoutMs) }
     var commandMaxDurationMs by remember { mutableLongStateOf(config.commandMaxDurationMs) }
     var bubbleStyle by remember { mutableStateOf(config.bubbleStyle) }
+    var conversationMemoryEnabled by remember { mutableStateOf(config.conversationMemoryEnabled) }
+    var memorySessionTimeout by remember { mutableStateOf(config.memorySessionTimeout) }
+    var continuousFollowUpEnabled by remember { mutableStateOf(config.continuousFollowUpEnabled) }
+    var memoryClearedNote by remember { mutableStateOf(false) }
     var hasUnsavedEdits by remember { mutableStateOf(false) }
     var isSaving by remember { mutableStateOf(false) }
     var saveDialogResult by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
@@ -196,6 +202,9 @@ fun SettingsScreen(
             wakeWordBeepEnabled = config.wakeWordBeepEnabled
             commandSilenceTimeoutMs = config.commandSilenceTimeoutMs
             commandMaxDurationMs = config.commandMaxDurationMs
+            conversationMemoryEnabled = config.conversationMemoryEnabled
+            memorySessionTimeout = config.memorySessionTimeout
+            continuousFollowUpEnabled = config.continuousFollowUpEnabled
         }
     }
 
@@ -306,7 +315,10 @@ fun SettingsScreen(
                 commandSilenceTimeoutMs = AssistantConfig.clampSilenceTimeoutMs(commandSilenceTimeoutMs),
                 commandMaxDurationMs = AssistantConfig.clampMaxDurationMs(commandMaxDurationMs),
                 commandNoSpeechTimeoutMs = config.commandNoSpeechTimeoutMs,
-                bubbleStyle = bubbleStyle
+                bubbleStyle = bubbleStyle,
+                conversationMemoryEnabled = conversationMemoryEnabled,
+                memorySessionTimeout = memorySessionTimeout,
+                continuousFollowUpEnabled = continuousFollowUpEnabled
             )
             scope.launch {
                 val result = onSave(nextConfig)
@@ -608,6 +620,17 @@ fun SettingsScreen(
                                             ttsEnabled = enabled
                                             ttsTestStatus = null
                                             onToggleTtsEnabled(enabled)
+                                        }
+                                    )
+
+                                    SettingSwitchRow(
+                                        title = "Giữ mic mở sau mỗi lệnh",
+                                        subtitle = "Tự động mở mic chờ lệnh tiếp sau mỗi phản hồi; tự chào tạm biệt & tắt mic nếu không nói sau 5 giây",
+                                        checked = continuousFollowUpEnabled,
+                                        switchColors = switchColors,
+                                        onCheckedChange = {
+                                            continuousFollowUpEnabled = it
+                                            hasUnsavedEdits = true
                                         }
                                     )
 
@@ -963,6 +986,68 @@ fun SettingsScreen(
                                             colors = fieldColors,
                                             modifier = Modifier.fillMaxWidth()
                                         )
+                                    }
+
+                                    HorizontalDivider(color = ShanchiColors.BorderSoft)
+
+                                    SettingSwitchRow(
+                                        title = "Ghi nhớ ngữ cảnh hội thoại",
+                                        subtitle = "Hiểu câu nối tiếp và lưu lịch sử giữa các lần mở app",
+                                        checked = conversationMemoryEnabled,
+                                        switchColors = switchColors,
+                                        onCheckedChange = {
+                                            conversationMemoryEnabled = it
+                                            hasUnsavedEdits = true
+                                        }
+                                    )
+
+                                    if (conversationMemoryEnabled) {
+                                        Text(
+                                            text = "Thời hạn nhớ một phiên hội thoại",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = ShanchiColors.TextSecondary
+                                        )
+                                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            MemorySessionTimeout.entries.forEach { option ->
+                                                FilterChip(
+                                                    selected = memorySessionTimeout == option,
+                                                    onClick = {
+                                                        memorySessionTimeout = option
+                                                        hasUnsavedEdits = true
+                                                    },
+                                                    label = {
+                                                        Text(option.label, style = MaterialTheme.typography.labelSmall)
+                                                    },
+                                                    colors = FilterChipDefaults.filterChipColors(
+                                                        selectedContainerColor = ShanchiColors.SkyBlueMist,
+                                                        selectedLabelColor = ShanchiColors.SkyBlueDeep
+                                                    )
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                onClearConversationMemory()
+                                                memoryClearedNote = true
+                                            },
+                                            shape = RoundedCornerShape(50),
+                                            border = BorderStroke(1.dp, ShanchiColors.BorderSoft)
+                                        ) {
+                                            Text("Xóa bộ nhớ hội thoại")
+                                        }
+                                        if (memoryClearedNote) {
+                                            Text(
+                                                text = "Đã xóa!",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = ShanchiColors.SkyBlueDeep
+                                            )
+                                        }
                                     }
                                 }
                             }

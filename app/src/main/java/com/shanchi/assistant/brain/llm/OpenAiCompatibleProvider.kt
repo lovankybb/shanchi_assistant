@@ -1,5 +1,6 @@
 package com.shanchi.assistant.brain.llm
 
+import com.shanchi.assistant.brain.memory.ConversationMemoryManager
 import com.shanchi.assistant.core.model.PlanSource
 import com.shanchi.assistant.core.model.ToolCall
 import com.shanchi.assistant.execution.ToolRegistry
@@ -43,6 +44,20 @@ class OpenAiCompatibleProvider(
                     put("role", "system")
                     put("content", SystemPromptBuilder.build(context))
                 })
+                context.recentTurns.forEach { turn ->
+                    val uText = turn.userText.trim()
+                    val aText = ConversationMemoryManager.formatAssistantTurnContent(turn)
+                    if (uText.isNotBlank() && aText.isNotBlank()) {
+                        add(buildJsonObject {
+                            put("role", "user")
+                            put("content", uText)
+                        })
+                        add(buildJsonObject {
+                            put("role", "assistant")
+                            put("content", aText)
+                        })
+                    }
+                }
                 add(buildJsonObject {
                     put("role", "user")
                     put("content", userText)

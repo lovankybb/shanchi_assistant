@@ -18,9 +18,10 @@ class FastLocalRouter {
         val ascii = VietnameseTextNormalizer.stripDiacritics(rawTranscript)
         if (ascii.isBlank()) return null
 
-        // Let the LLM plan compound / multi-step instructions
+        // Let the LLM plan compound / multi-step or context-dependent follow-up instructions
         val padded = " $ascii "
         if (compoundMarkers.any { padded.contains(it) }) return null
+        if (hasContextualReference(padded)) return null
 
         // 1. Flashlight
         if (Regex("^(bat|mo|turn on)\\s+(den pin|den flash|flashlight|flash)$").matches(ascii)) {
@@ -82,6 +83,29 @@ class FastLocalRouter {
         }
 
         return null
+    }
+
+    private fun hasContextualReference(paddedAscii: String): Boolean {
+        val markers = listOf(
+            " no ",
+            " cai do ",
+            " cai nay ",
+            " vua nay ",
+            " luc nay ",
+            " vua roi ",
+            " vua dat ",
+            " them nua ",
+            " giam nua ",
+            " tang nua ",
+            " mo lai ",
+            " bat lai ",
+            " tat di ",
+            " turn it ",
+            " open it ",
+            " that app ",
+            " that one "
+        )
+        return markers.any { paddedAscii.contains(it) }
     }
 
     private fun routeGlobalAction(ascii: String): ToolCall? {

@@ -81,4 +81,12 @@ class FastLocalRouterTest {
         assertNull(router.tryRoute("Hôm nay trời có mưa không bạn ơi"))
         assertNull(router.tryRoute("Nhắn tin cho mẹ bảo tối nay con về muộn"))
     }
+
+    @Test
+    fun defersContextualFollowUpsToLlm() {
+        assertNull(router.tryRoute("Tắt nó đi"))
+        assertNull(router.tryRoute("Mở lại cái đó"))
+        assertNull(router.tryRoute("Mở app vừa nãy"))
+        assertNull(router.tryRoute("Tăng thêm nữa"))
+    }
 }

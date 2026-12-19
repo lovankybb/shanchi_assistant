@@ -377,6 +377,9 @@ class MainActivity : ComponentActivity() {
                                         }
                                     }
                                 },
+                                onClearConversationMemory = {
+                                    container.orchestrator.clearHistory()
+                                },
                                 onToggleTtsEnabled = { enabled ->
                                     if (!enabled) {
                                         container.ttsEngine.stop()

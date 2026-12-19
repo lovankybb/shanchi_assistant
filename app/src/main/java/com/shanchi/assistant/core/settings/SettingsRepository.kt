@@ -12,6 +12,7 @@ import com.shanchi.assistant.BuildConfig
 import com.shanchi.assistant.core.model.AssistantConfig
 import com.shanchi.assistant.core.model.BubbleStyle
 import com.shanchi.assistant.core.model.LlmProviderType
+import com.shanchi.assistant.core.model.MemorySessionTimeout
 import com.shanchi.assistant.core.model.SttMode
 import com.shanchi.assistant.core.model.TtsMode
 import com.shanchi.assistant.core.model.WakeWordModelMode
@@ -44,6 +45,9 @@ class SettingsRepository(private val context: Context) {
         val COMMAND_MAX_DURATION_MS = longPreferencesKey("command_max_duration_ms")
         val COMMAND_NO_SPEECH_TIMEOUT_MS = longPreferencesKey("command_no_speech_timeout_ms")
         val BUBBLE_STYLE = stringPreferencesKey("bubble_style")
+        val CONVERSATION_MEMORY_ENABLED = booleanPreferencesKey("conversation_memory_enabled")
+        val MEMORY_SESSION_TIMEOUT = stringPreferencesKey("memory_session_timeout")
+        val CONTINUOUS_FOLLOW_UP_ENABLED = booleanPreferencesKey("continuous_follow_up_enabled")
     }
 
     val configFlow: Flow<AssistantConfig> = context.shanchiDataStore.data.map { prefs ->
@@ -69,6 +73,10 @@ class SettingsRepository(private val context: Context) {
         val bubbleStyle = prefs[Keys.BUBBLE_STYLE]
             ?.let { runCatching { BubbleStyle.valueOf(it) }.getOrNull() }
             ?: BubbleStyle.CORGI
+
+        val memorySessionTimeout = prefs[Keys.MEMORY_SESSION_TIMEOUT]
+            ?.let { runCatching { MemorySessionTimeout.valueOf(it) }.getOrNull() }
+            ?: MemorySessionTimeout.MINUTES_15
 
         AssistantConfig(
             providerType = provider,
@@ -96,7 +104,10 @@ class SettingsRepository(private val context: Context) {
             commandNoSpeechTimeoutMs = AssistantConfig.clampNoSpeechTimeoutMs(
                 prefs[Keys.COMMAND_NO_SPEECH_TIMEOUT_MS] ?: AssistantConfig.DEFAULT_COMMAND_NO_SPEECH_MS
             ),
-            bubbleStyle = bubbleStyle
+            bubbleStyle = bubbleStyle,
+            conversationMemoryEnabled = prefs[Keys.CONVERSATION_MEMORY_ENABLED] ?: true,
+            memorySessionTimeout = memorySessionTimeout,
+            continuousFollowUpEnabled = prefs[Keys.CONTINUOUS_FOLLOW_UP_ENABLED] ?: true
         )
     }
 
@@ -125,6 +136,9 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.COMMAND_MAX_DURATION_MS] = AssistantConfig.clampMaxDurationMs(updated.commandMaxDurationMs)
             prefs[Keys.COMMAND_NO_SPEECH_TIMEOUT_MS] = AssistantConfig.clampNoSpeechTimeoutMs(updated.commandNoSpeechTimeoutMs)
             prefs[Keys.BUBBLE_STYLE] = updated.bubbleStyle.name
+            prefs[Keys.CONVERSATION_MEMORY_ENABLED] = updated.conversationMemoryEnabled
+            prefs[Keys.MEMORY_SESSION_TIMEOUT] = updated.memorySessionTimeout.name
+            prefs[Keys.CONTINUOUS_FOLLOW_UP_ENABLED] = updated.continuousFollowUpEnabled
         }
     }
 }

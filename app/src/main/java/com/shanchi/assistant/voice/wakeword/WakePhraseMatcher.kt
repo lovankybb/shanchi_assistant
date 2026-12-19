@@ -52,6 +52,18 @@ object WakePhraseMatcher {
     private const val PARTIAL_MIN_ASSISTANT_CONF_MEDIA = 0.54f
     private const val PARTIAL_MIN_ASSISTANT_DUR_MEDIA_SEC = 0.22f
 
+    private const val FINAL_MIN_VN_AVG_CONF = 0.62f
+    private const val FINAL_MIN_VN_WORD_CONF = 0.45f
+    private const val PARTIAL_MIN_VN_AVG_CONF = 0.70f
+    private const val PARTIAL_MIN_VN_WORD_CONF = 0.52f
+    private const val FINAL_MIN_VN_AVG_CONF_MEDIA = 0.55f
+    private const val FINAL_MIN_VN_WORD_CONF_MEDIA = 0.38f
+    private const val PARTIAL_MIN_VN_AVG_CONF_MEDIA = 0.62f
+    private const val PARTIAL_MIN_VN_WORD_CONF_MEDIA = 0.45f
+    private const val MIN_VN_PHRASE_DUR_SEC = 0.30f
+    private const val MIN_VN_PHRASE_DUR_MEDIA_SEC = 0.26f
+    private const val VN_MAX_WORD_GAP_SEC = 0.65f
+
     fun parsePhrases(raw: String): List<String> =
         raw.split(PHRASE_SPLIT_REGEX)
             .map { it.trim() }
@@ -149,6 +161,87 @@ object WakePhraseMatcher {
             return EnWakeCheckResult(
                 matched = true,
                 reason = "ok(isFinal=$isFinal,conf=${second.conf},dur=$dur,gap=$gap)"
+            )
+        }
+
+        return EnWakeCheckResult(false, bestRejection)
+    }
+
+    /**
+     * Verifies Vietnamese wake phrase ("trợ lý đâu") using per-word confidence,
+     * phrase duration, and inter-word gap so ambient noise cannot trigger via closed grammar.
+     */
+    fun verifyTroLyDau(
+        jsonStr: String,
+        isFinal: Boolean,
+        mediaPlaying: Boolean = false
+    ): EnWakeCheckResult {
+        val textKey = if (isFinal) "text" else "partial"
+        val wordsKey = if (isFinal) "result" else "partial_result"
+        val text = extractJsonText(jsonStr, textKey)
+        if (matchVnTroLyDau(text) == null) {
+            return EnWakeCheckResult(false, "text_mismatch")
+        }
+
+        val tokens = parseWordTokens(jsonStr, wordsKey)
+        if (tokens.isEmpty()) {
+            return if (isFinal) {
+                EnWakeCheckResult(true, "final_no_word_metadata")
+            } else {
+                EnWakeCheckResult(false, "partial_missing_word_metadata")
+            }
+        }
+
+        val minAvgConf = when {
+            isFinal && mediaPlaying -> FINAL_MIN_VN_AVG_CONF_MEDIA
+            isFinal -> FINAL_MIN_VN_AVG_CONF
+            mediaPlaying -> PARTIAL_MIN_VN_AVG_CONF_MEDIA
+            else -> PARTIAL_MIN_VN_AVG_CONF
+        }
+        val minWordConf = when {
+            isFinal && mediaPlaying -> FINAL_MIN_VN_WORD_CONF_MEDIA
+            isFinal -> FINAL_MIN_VN_WORD_CONF
+            mediaPlaying -> PARTIAL_MIN_VN_WORD_CONF_MEDIA
+            else -> PARTIAL_MIN_VN_WORD_CONF
+        }
+        val minDur = if (mediaPlaying) MIN_VN_PHRASE_DUR_MEDIA_SEC else MIN_VN_PHRASE_DUR_SEC
+
+        var bestRejection = "phrase_tokens_not_found"
+        for (i in 0..tokens.size - 3) {
+            val window = tokens.subList(i, i + 3)
+            val windowText = window.joinToString(" ") { it.word }
+            if (matchVnTroLyDau(windowText) == null) {
+                continue
+            }
+
+            val gap1 = window[1].startSec - window[0].endSec
+            val gap2 = window[2].startSec - window[1].endSec
+            if (gap1 > VN_MAX_WORD_GAP_SEC || gap2 > VN_MAX_WORD_GAP_SEC) {
+                bestRejection = "gap_too_large(gap1=$gap1,gap2=$gap2)"
+                continue
+            }
+
+            val totalDur = (window[2].endSec - window[0].startSec).coerceAtLeast(0f)
+            if (totalDur < minDur) {
+                bestRejection = "phrase_too_short(dur=$totalDur)"
+                continue
+            }
+
+            val minTokenConf = window.minOf { it.conf }
+            if (minTokenConf < minWordConf) {
+                bestRejection = "word_low_conf(minConf=$minTokenConf)"
+                continue
+            }
+
+            val avgConf = window.map { it.conf }.average().toFloat()
+            if (avgConf < minAvgConf) {
+                bestRejection = "avg_low_conf(avgConf=$avgConf)"
+                continue
+            }
+
+            return EnWakeCheckResult(
+                matched = true,
+                reason = "ok(isFinal=$isFinal,avgConf=$avgConf,minConf=$minTokenConf,dur=$totalDur)"
             )
         }
 

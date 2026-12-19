@@ -37,6 +37,8 @@ class AndroidSpeechToTextEngine(
     private var recognizer: SpeechRecognizer? = null
     private var activeComponent: ComponentName? = null
     private var startJob: Job? = null
+    private var sessionPeakRmsDb: Float = Float.NEGATIVE_INFINITY
+    private var rmsSampleCount: Int = 0
 
     override fun isAvailable(): Boolean {
         val info = SpeechServiceDiagnostics.inspect(context)
@@ -93,6 +95,8 @@ class AndroidSpeechToTextEngine(
             activeComponent = desiredComponent
         }
 
+        sessionPeakRmsDb = Float.NEGATIVE_INFINITY
+        rmsSampleCount = 0
         _state.value = VoiceListeningState.Listening
 
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
@@ -168,6 +172,8 @@ class AndroidSpeechToTextEngine(
             setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {
                     Log.i(TAG, "onReadyForSpeech")
+                    sessionPeakRmsDb = Float.NEGATIVE_INFINITY
+                    rmsSampleCount = 0
                     _state.value = VoiceListeningState.Listening
                 }
 
@@ -176,6 +182,10 @@ class AndroidSpeechToTextEngine(
                 }
 
                 override fun onRmsChanged(rmsdB: Float) {
+                    rmsSampleCount++
+                    if (rmsdB > sessionPeakRmsDb) {
+                        sessionPeakRmsDb = rmsdB
+                    }
                     val normalized = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
                     _audioLevel.value = normalized
                 }
@@ -218,7 +228,13 @@ class AndroidSpeechToTextEngine(
                         ?.firstOrNull()
                         ?.trim()
                         .orEmpty()
-                    Log.i(TAG, "onResults: '$text'")
+                    val confidence = results
+                        ?.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)
+                        ?.firstOrNull()
+                    Log.i(
+                        TAG,
+                        "onResults: '$text' (peakRmsDb=$sessionPeakRmsDb, samples=$rmsSampleCount, conf=$confidence)"
+                    )
 
                     if (text.isBlank()) {
                         _state.value = VoiceListeningState.Error(

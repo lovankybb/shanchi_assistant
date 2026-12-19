@@ -1,5 +1,6 @@
 package com.shanchi.assistant.core.model
 
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 
 enum class RiskLevel {
@@ -46,6 +47,12 @@ enum class BubbleStyle(val label: String) {
     SIRI_ORB("Quả cầu ánh sáng")
 }
 
+enum class MemorySessionTimeout(val label: String, val durationMs: Long) {
+    MINUTES_15("15 phút", 15 * 60_000L),
+    HOUR_1("1 giờ", 60 * 60_000L),
+    ALWAYS("Luôn nhớ", Long.MAX_VALUE)
+}
+
 data class ToolCall(
     val toolName: String,
     val args: JsonObject,
@@ -78,6 +85,7 @@ sealed interface AssistantState {
     data class Error(val message: String) : AssistantState
 }
 
+@Serializable
 data class ConversationEntry(
     val id: Long,
     val timestampMs: Long,
@@ -85,7 +93,8 @@ data class ConversationEntry(
     val assistantReply: String,
     val source: PlanSource? = null,
     val toolNames: List<String> = emptyList(),
-    val success: Boolean = true
+    val success: Boolean = true,
+    val actionSummary: String? = null
 )
 
 data class AssistantConfig(
@@ -108,7 +117,10 @@ data class AssistantConfig(
     val commandSilenceTimeoutMs: Long = DEFAULT_COMMAND_SILENCE_MS,
     val commandMaxDurationMs: Long = DEFAULT_COMMAND_MAX_DURATION_MS,
     val commandNoSpeechTimeoutMs: Long = DEFAULT_COMMAND_NO_SPEECH_MS,
-    val bubbleStyle: BubbleStyle = BubbleStyle.CORGI
+    val bubbleStyle: BubbleStyle = BubbleStyle.CORGI,
+    val conversationMemoryEnabled: Boolean = true,
+    val memorySessionTimeout: MemorySessionTimeout = MemorySessionTimeout.MINUTES_15,
+    val continuousFollowUpEnabled: Boolean = true
 ) {
     companion object {
         const val DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"

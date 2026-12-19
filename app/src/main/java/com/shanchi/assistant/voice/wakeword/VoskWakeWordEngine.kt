@@ -1,12 +1,11 @@
 package com.shanchi.assistant.voice.wakeword
 
-import android.annotation.SuppressLint
 import android.content.Context
-import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
-import android.media.MediaRecorder
 import android.util.Log
+import com.shanchi.assistant.voice.AudioInputHelper
+import com.shanchi.assistant.voice.VoiceAudioCapture
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -40,7 +39,7 @@ class VoskWakeWordEngine(
     private var readJob: Job? = null
 
     @Volatile
-    private var activeAudioRecord: AudioRecord? = null
+    private var activeCapture: VoiceAudioCapture? = null
 
     @Volatile
     private var shouldRun: Boolean = false
@@ -109,14 +108,17 @@ class VoskWakeWordEngine(
             currentCoroutineContext().ensureActive()
 
             val recognizers = mutableListOf<RecognizerSlot>()
-            val audioRecord: AudioRecord
+            val capture: VoiceAudioCapture
             try {
-                audioRecord = withContext(Dispatchers.IO) {
+                capture = withContext(Dispatchers.IO) {
                     for (i in models.indices) {
                         recognizers.add(createRecognizerSlot(models[i], modelDirs[i]))
                     }
-                    createAndStartAudioRecord()
-                        ?: throw IllegalStateException("Không thể mở micro để nghe từ khóa đánh thức.")
+                    AudioInputHelper.createVoiceAudioRecord(
+                        sampleRateHz = SAMPLE_RATE_HZ.toInt(),
+                        chunkSamples = CHUNK_SAMPLES,
+                        tag = TAG
+                    ) ?: throw IllegalStateException("Không thể mở micro để nghe từ khóa đánh thức.")
                 }
             } catch (e: CancellationException) {
                 recognizers.forEach { runCatching { it.recognizer.close() } }
@@ -132,14 +134,14 @@ class VoskWakeWordEngine(
 
             cancelledExternally = false
             shouldRun = true
-            activeAudioRecord = audioRecord
+            activeCapture = capture
             activeModelPaths = targetPaths
             activePhrases = phrases.toList()
             activeRunning = true
 
             readJob = engineScope.launch(Dispatchers.IO) {
                 runRecognitionLoop(
-                    audioRecord = audioRecord,
+                    capture = capture,
                     recognizers = recognizers,
                     phrases = activePhrases,
                     onWakeDetected = onWakeDetected,
@@ -159,7 +161,7 @@ class VoskWakeWordEngine(
         released = true
         cancelledExternally = true
         shouldRun = false
-        runCatching { activeAudioRecord?.stop() }
+        runCatching { activeCapture?.audioRecord?.stop() }
         readJob?.cancel()
 
         engineScope.launch {
@@ -176,13 +178,13 @@ class VoskWakeWordEngine(
         val job = readJob
         cancelledExternally = true
         shouldRun = false
-        runCatching { activeAudioRecord?.stop() }
+        runCatching { activeCapture?.audioRecord?.stop() }
         if (job != null) {
             job.cancel()
             job.join()
         }
         readJob = null
-        activeAudioRecord = null
+        activeCapture = null
         activeRunning = false
         activeModelPaths = emptyList()
         activePhrases = emptyList()
@@ -218,69 +220,21 @@ class VoskWakeWordEngine(
         cachedModelPaths = emptyList()
     }
 
-    @SuppressLint("MissingPermission")
-    private fun createAndStartAudioRecord(): AudioRecord? {
-        val minBufBytes = AudioRecord.getMinBufferSize(
-            SAMPLE_RATE_HZ.toInt(),
-            AudioFormat.CHANNEL_IN_MONO,
-            AudioFormat.ENCODING_PCM_16BIT
-        )
-        if (minBufBytes == AudioRecord.ERROR || minBufBytes == AudioRecord.ERROR_BAD_VALUE) {
-            return null
-        }
-
-        val bufferSizeBytes = maxOf(minBufBytes, CHUNK_SAMPLES * BYTES_PER_SAMPLE * 4)
-        val sources = intArrayOf(
-            MediaRecorder.AudioSource.MIC,
-            MediaRecorder.AudioSource.VOICE_RECOGNITION
-        )
-
-        for (source in sources) {
-            val record = runCatching {
-                AudioRecord(
-                    source,
-                    SAMPLE_RATE_HZ.toInt(),
-                    AudioFormat.CHANNEL_IN_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT,
-                    bufferSizeBytes
-                )
-            }.getOrNull() ?: continue
-
-            if (record.state != AudioRecord.STATE_INITIALIZED) {
-                runCatching { record.release() }
-                continue
-            }
-
-            val started = runCatching {
-                record.startRecording()
-                record.recordingState == AudioRecord.RECORDSTATE_RECORDING
-            }.getOrDefault(false)
-
-            if (started) {
-                Log.i(TAG, "AudioRecord started with source=$source, sr=${SAMPLE_RATE_HZ.toInt()}")
-                return record
-            }
-
-            runCatching { record.stop() }
-            runCatching { record.release() }
-        }
-
-        return null
-    }
-
     private fun runRecognitionLoop(
-        audioRecord: AudioRecord,
+        capture: VoiceAudioCapture,
         recognizers: List<RecognizerSlot>,
         phrases: List<String>,
         onWakeDetected: (String) -> Unit,
         onError: (String) -> Unit
     ) {
+        val audioRecord = capture.audioRecord
         val buffer = ShortArray(CHUNK_SAMPLES)
         var matchedPhrase: String? = null
         var loopError: String? = null
         var lastPartialLogged = ""
         var chunksSincePeakLog = 0
         var maxPeakSinceLog = 0
+        var recentAudioPeak = 0.0
 
         try {
             while (shouldRun && !cancelledExternally) {
@@ -298,6 +252,7 @@ class VoskWakeWordEngine(
                     val sample = kotlin.math.abs(buffer[i].toInt())
                     if (sample > chunkPeak) chunkPeak = sample
                 }
+                recentAudioPeak = maxOf(chunkPeak.toDouble(), recentAudioPeak * PEAK_DECAY_PER_CHUNK)
                 if (chunkPeak > maxPeakSinceLog) maxPeakSinceLog = chunkPeak
                 chunksSincePeakLog++
                 if (chunksSincePeakLog >= 50) {
@@ -307,12 +262,14 @@ class VoskWakeWordEngine(
                 }
 
                 val mediaPlaying = runCatching { audioManager?.isMusicActive == true }.getOrDefault(false)
+                val audioSufficient = recentAudioPeak >= MIN_WAKE_AUDIO_PEAK
                 val detected = processAudioChunk(
                     recognizers = recognizers,
                     buffer = buffer,
                     read = read,
                     phrases = phrases,
                     mediaPlaying = mediaPlaying,
+                    audioSufficient = audioSufficient,
                     onPartialChanged = { idx, text ->
                         val clean = text.trim()
                         val key = "$idx:$clean"
@@ -340,13 +297,12 @@ class VoskWakeWordEngine(
                 loopError = e.message ?: "Lỗi nhận diện từ khóa đánh thức."
             }
         } finally {
-            runCatching { audioRecord.stop() }
-            runCatching { audioRecord.release() }
+            AudioInputHelper.stopAndRelease(capture)
             recognizers.forEach { slot ->
                 runCatching { slot.recognizer.close() }
             }
-            if (activeAudioRecord === audioRecord) {
-                activeAudioRecord = null
+            if (activeCapture === capture) {
+                activeCapture = null
             }
             activeRunning = false
             activeModelPaths = emptyList()
@@ -373,6 +329,7 @@ class VoskWakeWordEngine(
         read: Int,
         phrases: List<String>,
         mediaPlaying: Boolean,
+        audioSufficient: Boolean,
         onPartialChanged: (Int, String) -> Unit
     ): String? {
         recognizers.forEachIndexed { index, slot ->
@@ -394,12 +351,20 @@ class VoskWakeWordEngine(
                         if (check.reason != "text_mismatch") {
                             Log.i(TAG, "Vosk[$index] EN final check: matched=${check.matched} (${check.reason})")
                         }
-                        if (check.matched) return "hey assistant"
+                        if (check.matched && audioSufficient) return "hey assistant"
                     }
                 } else {
                     if (phrases.any { it.equals("trợ lý đâu", ignoreCase = true) }) {
-                        WakePhraseMatcher.matchVnTroLyDau(finalText)?.let { return it }
-                    } else {
+                        val check = WakePhraseMatcher.verifyTroLyDau(
+                            jsonStr = finalJson,
+                            isFinal = true,
+                            mediaPlaying = mediaPlaying
+                        )
+                        if (check.reason != "text_mismatch") {
+                            Log.i(TAG, "Vosk[$index] VN final check: matched=${check.matched} (${check.reason})")
+                        }
+                        if (check.matched && audioSufficient) return "trợ lý đâu"
+                    } else if (audioSufficient) {
                         WakePhraseMatcher.matchHypothesis(finalText, phrases)?.let { return it }
                     }
                 }
@@ -417,15 +382,23 @@ class VoskWakeWordEngine(
                         isFinal = false,
                         mediaPlaying = mediaPlaying
                     )
-                    if (check.matched) {
+                    if (check.matched && audioSufficient) {
                         Log.i(TAG, "Vosk[$index] EN partial check: matched=true (${check.reason})")
                         return "hey assistant"
                     }
                 }
             } else {
                 if (phrases.any { it.equals("trợ lý đâu", ignoreCase = true) }) {
-                    WakePhraseMatcher.matchVnTroLyDau(partialText)?.let { return it }
-                } else {
+                    val check = WakePhraseMatcher.verifyTroLyDau(
+                        jsonStr = partialJson,
+                        isFinal = false,
+                        mediaPlaying = mediaPlaying
+                    )
+                    if (check.matched && audioSufficient) {
+                        Log.i(TAG, "Vosk[$index] VN partial check: matched=true (${check.reason})")
+                        return "trợ lý đâu"
+                    }
+                } else if (audioSufficient) {
                     WakePhraseMatcher.matchHypothesis(partialText, phrases)?.let { return it }
                 }
             }
@@ -468,8 +441,9 @@ class VoskWakeWordEngine(
         private const val TAG = "ShanchiWakeEngine"
         private const val SAMPLE_RATE_HZ = 16_000.0f
         private const val CHUNK_SAMPLES = 1_600 // 100ms at 16kHz
-        private const val BYTES_PER_SAMPLE = 2
         private const val WAKE_COOLDOWN_MS = 2_000L
+        private const val MIN_WAKE_AUDIO_PEAK = 250.0
+        private const val PEAK_DECAY_PER_CHUNK = 0.94
         private const val VN_WAKE_GRAMMAR =
             """["trợ lý đâu", "chợ lý đâu", "chờ lý đâu", "trở lý đâu", "chở lý đâu", "trợ lý đầu", "chợ lý đầu", "chờ lý đầu", "trở lý đầu", "trợ lý đây", "chợ lý đây", "trợ lý đau", "chợ lý đau", "trợ ly đâu", "chợ ly đâu", "[unk]"]"""
         private const val EN_WAKE_GRAMMAR =

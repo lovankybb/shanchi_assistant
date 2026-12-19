@@ -1,5 +1,6 @@
 package com.shanchi.assistant.brain.llm
 
+import com.shanchi.assistant.brain.memory.ConversationMemoryManager
 import com.shanchi.assistant.core.model.PlanSource
 import com.shanchi.assistant.core.model.ToolCall
 import com.shanchi.assistant.execution.ToolRegistry
@@ -41,6 +42,24 @@ class GeminiLlmProvider(
                 })
             })
             put("contents", buildJsonArray {
+                context.recentTurns.forEach { turn ->
+                    val uText = turn.userText.trim()
+                    val mText = ConversationMemoryManager.formatAssistantTurnContent(turn)
+                    if (uText.isNotBlank() && mText.isNotBlank()) {
+                        add(buildJsonObject {
+                            put("role", "user")
+                            put("parts", buildJsonArray {
+                                add(buildJsonObject { put("text", uText) })
+                            })
+                        })
+                        add(buildJsonObject {
+                            put("role", "model")
+                            put("parts", buildJsonArray {
+                                add(buildJsonObject { put("text", mText) })
+                            })
+                        })
+                    }
+                }
                 add(buildJsonObject {
                     put("role", "user")
                     put("parts", buildJsonArray {

@@ -243,4 +243,62 @@ class WakePhraseMatcherTest {
             WakePhraseMatcher.matchHypothesis("hey assistant", listOf("  ", "assistant", "người đâu"))
         )
     }
+
+    @Test
+    fun verifyTroLyDauRequiresConfidenceDurationAndCompactTiming() {
+        val validFinal = """
+            {
+              "result": [
+                {"conf": 0.85, "start": 0.30, "end": 0.50, "word": "trợ"},
+                {"conf": 0.88, "start": 0.54, "end": 0.72, "word": "lý"},
+                {"conf": 0.90, "start": 0.76, "end": 1.02, "word": "đâu"}
+              ],
+              "text": "trợ lý đâu"
+            }
+        """.trimIndent()
+        assertEquals(true, WakePhraseMatcher.verifyTroLyDau(validFinal, isFinal = true).matched)
+
+        // Rejects low-confidence noise mapped into VN wake grammar
+        val lowConf = """
+            {
+              "result": [
+                {"conf": 0.42, "start": 0.30, "end": 0.50, "word": "trợ"},
+                {"conf": 0.45, "start": 0.54, "end": 0.72, "word": "lý"},
+                {"conf": 0.48, "start": 0.76, "end": 1.02, "word": "đâu"}
+              ],
+              "text": "trợ lý đâu"
+            }
+        """.trimIndent()
+        assertEquals(false, WakePhraseMatcher.verifyTroLyDau(lowConf, isFinal = true).matched)
+
+        // Rejects clipped noise burst (< 300ms)
+        val tooShort = """
+            {
+              "partial_result": [
+                {"conf": 0.90, "start": 0.50, "end": 0.58, "word": "trợ"},
+                {"conf": 0.90, "start": 0.59, "end": 0.66, "word": "lý"},
+                {"conf": 0.90, "start": 0.67, "end": 0.74, "word": "đâu"}
+              ],
+              "partial": "trợ lý đâu"
+            }
+        """.trimIndent()
+        assertEquals(false, WakePhraseMatcher.verifyTroLyDau(tooShort, isFinal = false).matched)
+
+        // Rejects scattered noise hits with > 0.65s gap
+        val staleGap = """
+            {
+              "result": [
+                {"conf": 0.88, "start": 0.20, "end": 0.40, "word": "trợ"},
+                {"conf": 0.88, "start": 1.25, "end": 1.45, "word": "lý"},
+                {"conf": 0.90, "start": 1.50, "end": 1.75, "word": "đâu"}
+              ],
+              "text": "trợ lý đâu"
+            }
+        """.trimIndent()
+        assertEquals(false, WakePhraseMatcher.verifyTroLyDau(staleGap, isFinal = true).matched)
+
+        // Rejects partial without word metadata so it waits for verified metadata or final
+        val partialNoMetadata = """{"partial": "trợ lý đâu"}"""
+        assertEquals(false, WakePhraseMatcher.verifyTroLyDau(partialNoMetadata, isFinal = false).matched)
+    }
 }

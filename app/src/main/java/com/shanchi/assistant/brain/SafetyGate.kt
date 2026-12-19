@@ -19,7 +19,7 @@ class SafetyGate(
         if (risk == RiskLevel.HIGH) {
             val prompt = tool.describeConfirmation(call.args)
                 ?: call.humanSummary
-                ?: "Bạn có chắc muốn thực hiện ${call.toolName} không?"
+                ?: "Sếp có chắc muốn thực hiện ${call.toolName} không?"
             return SafetyDecision.RequireConfirmation(
                 PendingConfirmation(toolCall = call, prompt = prompt)
             )

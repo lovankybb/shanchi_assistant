@@ -77,6 +77,7 @@ class CloudAudioSttParserTest {
         // Sustained normal voice (~480 RMS) triggers SpeechStarted on 2nd consecutive chunk
         assertEquals(CloudAudioSttEngine.VadDecision.Continue, vad.onChunk(480.0, 1_300L, start))
         assertEquals(CloudAudioSttEngine.VadDecision.SpeechStarted, vad.onChunk(520.0, 1_400L, start))
+        assertEquals(2, vad.voicedChunkCount)
         // Silence for 1700ms does not stop yet
         assertEquals(CloudAudioSttEngine.VadDecision.Continue, vad.onChunk(130.0, 3_100L, start))
         // Silence >= 1800ms triggers StopSilence
@@ -114,8 +115,76 @@ class CloudAudioSttParserTest {
         val start = 0L
         assertEquals(CloudAudioSttEngine.VadDecision.Continue, vad.onChunk(150.0, 200L, start))
         // Single transient spike does not lock speech
-        assertEquals(CloudAudioSttEngine.VadDecision.Continue, vad.onChunk(360.0, 300L, start))
+        assertEquals(CloudAudioSttEngine.VadDecision.Continue, vad.onChunk(900.0, 300L, start))
         assertEquals(CloudAudioSttEngine.VadDecision.Continue, vad.onChunk(140.0, 400L, start))
         assertTrue(vad.onChunk(140.0, 5_050L, start) is CloudAudioSttEngine.VadDecision.StopNoSpeech)
+    }
+
+    @Test
+    fun adaptiveSpeechDetectorRejectsSingleSpikesAndAdaptsToSteadyAmbientNoise() {
+        val vad = CloudAudioSttEngine.AdaptiveSpeechDetector(
+            silenceTimeoutMs = 1_800L,
+            maxDurationMs = 15_000L,
+            noSpeechTimeoutMs = 5_000L,
+            minRecordMs = 600L
+        )
+        val start = 0L
+        // Steady moderate fan/room noise (~350 RMS) adapts baseline without false trigger
+        assertEquals(CloudAudioSttEngine.VadDecision.Continue, vad.onChunk(350.0, 300L, start))
+        assertEquals(CloudAudioSttEngine.VadDecision.Continue, vad.onChunk(360.0, 400L, start))
+        // Single loud spike (1 chunk) does not trigger speech
+        assertEquals(CloudAudioSttEngine.VadDecision.Continue, vad.onChunk(2_000.0, 500L, start))
+        assertEquals(CloudAudioSttEngine.VadDecision.Continue, vad.onChunk(340.0, 600L, start))
+        assertFalse(vad.hasDetectedSpeech)
+        assertTrue(vad.onChunk(340.0, 5_050L, start) is CloudAudioSttEngine.VadDecision.StopNoSpeech)
+    }
+
+    @Test
+    fun computeRmsIgnoresDcOffset() {
+        val dcOnly = ShortArray(1_600) { 1_200 }
+        assertEquals(0.0, CloudAudioSttEngine.computeRms(dcOnly, dcOnly.size), 0.01)
+    }
+
+    @Test
+    fun filtersWhisperVerboseJsonNoiseSegmentsAndHallucinations() {
+        val highNoSpeechJson = """
+            {
+              "text": "Hãy đăng ký kênh để ủng hộ nhé",
+              "segments": [
+                {
+                  "text": "Hãy đăng ký kênh để ủng hộ nhé",
+                  "no_speech_prob": 0.88,
+                  "avg_logprob": -0.45,
+                  "compression_ratio": 1.2
+                }
+              ]
+            }
+        """.trimIndent()
+        assertEquals("", CloudAudioSttEngine.parseOpenAiTranscriptionResponse(highNoSpeechJson).getOrNull())
+
+        val validVerboseJson = """
+            {
+              "text": "Bật đèn pin",
+              "segments": [
+                {
+                  "text": "Bật đèn pin",
+                  "no_speech_prob": 0.08,
+                  "avg_logprob": -0.25,
+                  "compression_ratio": 1.1
+                }
+              ]
+            }
+        """.trimIndent()
+        assertEquals("Bật đèn pin", CloudAudioSttEngine.parseOpenAiTranscriptionResponse(validVerboseJson).getOrNull())
+
+        val hallucinationPlain = """{ "text": "Thanks for watching!" }"""
+        assertEquals("", CloudAudioSttEngine.parseOpenAiTranscriptionResponse(hallucinationPlain).getOrNull())
+
+        val hallucinationVi = """{ "text": "Cảm ơn các bạn đã theo dõi và hẹn gặp lại." }"""
+        assertEquals("", CloudAudioSttEngine.parseOpenAiTranscriptionResponse(hallucinationVi).getOrNull())
+
+        // Normal user commands and polite dismissals must not be stripped
+        assertEquals("Cảm ơn em", CloudAudioSttEngine.sanitizeTranscript("Cảm ơn em"))
+        assertEquals("Mở YouTube", CloudAudioSttEngine.sanitizeTranscript("Mở YouTube"))
     }
 }

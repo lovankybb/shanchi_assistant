@@ -6,6 +6,7 @@ import com.shanchi.assistant.brain.AssistantOrchestrator
 import com.shanchi.assistant.brain.FastLocalRouter
 import com.shanchi.assistant.brain.SafetyGate
 import com.shanchi.assistant.brain.llm.LlmContext
+import com.shanchi.assistant.brain.memory.ConversationHistoryStore
 import com.shanchi.assistant.core.permissions.PermissionHelper
 import com.shanchi.assistant.core.settings.SettingsRepository
 import com.shanchi.assistant.execution.IntentExecutor
@@ -73,6 +74,7 @@ class AppContainer(context: Context) {
 
     val wakeWordModelManager = WakeWordModelManager(appContext)
     val wakeWordBeepPlayer = WakeWordBeepPlayer(appContext)
+    val conversationHistoryStore = ConversationHistoryStore(appContext)
     private val wakeWordEngine = VoskWakeWordEngine(appContext)
 
     lateinit var wakeWordController: WakeWordController
@@ -86,6 +88,7 @@ class AppContainer(context: Context) {
         safetyGate = safetyGate,
         sttEngine = sttEngine,
         ttsEngine = ttsEngine,
+        historyStore = conversationHistoryStore,
         beforeStartMic = {
             audioFocusManager.acquire()
             if (::wakeWordController.isInitialized) {

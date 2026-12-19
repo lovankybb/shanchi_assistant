@@ -1,12 +1,10 @@
 package com.shanchi.assistant.voice
 
-import android.annotation.SuppressLint
 import android.content.Context
-import android.media.AudioFormat
 import android.media.AudioRecord
-import android.media.MediaRecorder
 import android.util.Base64
 import android.util.Log
+import com.shanchi.assistant.brain.VietnameseTextNormalizer
 import com.shanchi.assistant.brain.llm.GeminiHttpHelper
 import com.shanchi.assistant.core.model.AssistantConfig
 import com.shanchi.assistant.core.model.LlmProviderType
@@ -25,6 +23,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -53,7 +52,7 @@ class CloudAudioSttEngine(
     private val _audioLevel = MutableStateFlow(0f)
     override val audioLevel: StateFlow<Float> = _audioLevel.asStateFlow()
 
-    private var activeAudioRecord: AudioRecord? = null
+    private var activeCapture: VoiceAudioCapture? = null
     private var outputFile: File? = null
     private var startJob: Job? = null
     private var recordJob: Job? = null
@@ -91,7 +90,7 @@ class CloudAudioSttEngine(
     override fun stopListening() {
         if (!isRecording) return
         manualStopRequested = true
-        runCatching { activeAudioRecord?.stop() }
+        runCatching { activeCapture?.audioRecord?.stop() }
     }
 
     override fun cancel() {
@@ -99,7 +98,7 @@ class CloudAudioSttEngine(
         startJob = null
         manualStopRequested = false
         isRecording = false
-        runCatching { activeAudioRecord?.stop() }
+        runCatching { activeCapture?.audioRecord?.stop() }
         recordJob?.cancel()
         recordJob = null
         transcribeJob?.cancel()
@@ -117,8 +116,12 @@ class CloudAudioSttEngine(
 
     private fun beginRecording(config: AssistantConfig) {
         val file = File(context.cacheDir, "shanchi_voice_${System.currentTimeMillis()}.wav")
-        val audioRecord = createAndStartAudioRecord()
-        if (audioRecord == null) {
+        val capture = AudioInputHelper.createVoiceAudioRecord(
+            sampleRateHz = SAMPLE_RATE_HZ,
+            chunkSamples = CHUNK_SAMPLES,
+            tag = TAG
+        )
+        if (capture == null) {
             file.delete()
             _state.value = VoiceListeningState.Error(
                 code = -11,
@@ -127,16 +130,16 @@ class CloudAudioSttEngine(
             return
         }
 
-        activeAudioRecord = audioRecord
+        activeCapture = capture
         outputFile = file
         manualStopRequested = false
         isRecording = true
-        _state.value = VoiceListeningState.PartialResult("Đang thu âm... (nói lệnh của bạn)")
+        _state.value = VoiceListeningState.Listening
         Log.i(TAG, "CloudAudioSttEngine started WAV recording -> ${file.name}")
 
         recordJob = scope.launch {
             val outcome = withContext(Dispatchers.IO) {
-                recordLoopToWav(audioRecord, file, config)
+                recordLoopToWav(capture.audioRecord, file, config)
             }
 
             isRecording = false
@@ -246,6 +249,17 @@ class CloudAudioSttEngine(
                 return RecordOutcome.Cancelled
             }
 
+            if (stopReason == RecordOutcome.ReadyToTranscribe &&
+                !manualStopRequested &&
+                vad.voicedChunkCount < MIN_VOICED_CHUNKS
+            ) {
+                Log.i(
+                    TAG,
+                    "Ignoring recording with insufficient voiced chunks (${vad.voicedChunkCount}/$MIN_VOICED_CHUNKS, maxRms=${maxRmsSeen.toInt()})"
+                )
+                return RecordOutcome.NoSpeechTimeout
+            }
+
             if (stopReason == RecordOutcome.ReadyToTranscribe && totalDataBytes > 0) {
                 writeWavHeader(file, totalDataBytes, SAMPLE_RATE_HZ, CHANNELS, BITS_PER_SAMPLE)
             }
@@ -305,59 +319,10 @@ class CloudAudioSttEngine(
         }
     }
 
-    @SuppressLint("MissingPermission")
-    private fun createAndStartAudioRecord(): AudioRecord? {
-        val minBufBytes = AudioRecord.getMinBufferSize(
-            SAMPLE_RATE_HZ,
-            AudioFormat.CHANNEL_IN_MONO,
-            AudioFormat.ENCODING_PCM_16BIT
-        )
-        if (minBufBytes == AudioRecord.ERROR || minBufBytes == AudioRecord.ERROR_BAD_VALUE) {
-            return null
-        }
-
-        val bufferSizeBytes = maxOf(minBufBytes, CHUNK_SAMPLES * 2 * 4)
-        val sources = intArrayOf(
-            MediaRecorder.AudioSource.MIC,
-            MediaRecorder.AudioSource.VOICE_RECOGNITION
-        )
-
-        for (source in sources) {
-            val record = runCatching {
-                AudioRecord(
-                    source,
-                    SAMPLE_RATE_HZ,
-                    AudioFormat.CHANNEL_IN_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT,
-                    bufferSizeBytes
-                )
-            }.getOrNull() ?: continue
-
-            if (record.state != AudioRecord.STATE_INITIALIZED) {
-                runCatching { record.release() }
-                continue
-            }
-
-            val started = runCatching {
-                record.startRecording()
-                record.recordingState == AudioRecord.RECORDSTATE_RECORDING
-            }.getOrDefault(false)
-
-            if (started) {
-                return record
-            }
-
-            runCatching { record.stop() }
-            runCatching { record.release() }
-        }
-        return null
-    }
-
     private fun stopAndReleaseAudioRecord() {
-        val record = activeAudioRecord ?: return
-        activeAudioRecord = null
-        runCatching { record.stop() }
-        runCatching { record.release() }
+        val capture = activeCapture ?: return
+        activeCapture = null
+        AudioInputHelper.stopAndRelease(capture)
     }
 
     private suspend fun transcribeAudioFile(
@@ -394,7 +359,7 @@ class CloudAudioSttEngine(
     ): Result<String> {
         val base64Audio = Base64.encodeToString(file.readBytes(), Base64.NO_WRAP)
         val langLabel = if (languageTag.startsWith("vi")) "tiếng Việt" else languageTag
-        val prompt = "Chép lại chính xác lời nói trong đoạn ghi âm này sang văn bản ($langLabel). Chỉ trả về đúng câu nói, không giải thích thêm. Nếu không có lời nói rõ ràng thì trả về chuỗi rỗng."
+        val prompt = "Chép lại chính xác lời nói của con người trong đoạn ghi âm này sang văn bản ($langLabel). Chỉ trả về đúng câu nói, không giải thích thêm. Nếu đoạn ghi âm chỉ có tiếng ồn nền, tiếng gió, tiếng va chạm hoặc không có lời nói rõ ràng thì bắt buộc trả về chuỗi rỗng."
 
         val bodyJson = buildJsonObject {
             put("contents", buildJsonArray {
@@ -446,6 +411,8 @@ class CloudAudioSttEngine(
             .setType(MultipartBody.FORM)
             .addFormDataPart("model", whisperModel)
             .addFormDataPart("language", langShort)
+            .addFormDataPart("response_format", "verbose_json")
+            .addFormDataPart("temperature", "0")
             .addFormDataPart(
                 "file",
                 file.name,
@@ -497,11 +464,14 @@ class CloudAudioSttEngine(
         private val maxDurationMs: Long,
         private val noSpeechTimeoutMs: Long,
         private val minRecordMs: Long = MIN_RECORD_MS,
-        private val calibrationSkipChunks: Int = CALIBRATION_SKIP_CHUNKS
+        private val calibrationSkipChunks: Int = CALIBRATION_SKIP_CHUNKS,
+        private val requiredSpeechHits: Int = REQUIRED_SPEECH_HITS
     ) {
         var noiseFloorRms: Double = -1.0
             private set
         var hasDetectedSpeech: Boolean = false
+            private set
+        var voicedChunkCount: Int = 0
             private set
         private var lastSpeechMs: Long = 0L
         private var consecutiveSpeechHits: Int = 0
@@ -518,7 +488,7 @@ class CloudAudioSttEngine(
                 return VadDecision.Continue
             }
             if (noiseFloorRms < 0.0) {
-                noiseFloorRms = rms.coerceIn(60.0, 180.0)
+                noiseFloorRms = rms.coerceIn(80.0, 450.0)
             }
 
             val startThreshold = maxOf(MIN_SPEECH_RMS, noiseFloorRms * 2.1)
@@ -527,14 +497,15 @@ class CloudAudioSttEngine(
             if (!hasDetectedSpeech) {
                 if (rms >= startThreshold) {
                     consecutiveSpeechHits++
-                    if (consecutiveSpeechHits >= 2 || rms >= startThreshold * 1.9) {
+                    if (consecutiveSpeechHits >= requiredSpeechHits) {
                         hasDetectedSpeech = true
+                        voicedChunkCount = consecutiveSpeechHits
                         lastSpeechMs = nowMs
                         return VadDecision.SpeechStarted
                     }
                 } else {
                     consecutiveSpeechHits = 0
-                    noiseFloorRms = (noiseFloorRms * 0.85 + rms * 0.15).coerceIn(60.0, 300.0)
+                    noiseFloorRms = (noiseFloorRms * 0.85 + rms * 0.15).coerceIn(80.0, 450.0)
                 }
 
                 if (elapsed >= noSpeechTimeoutMs) {
@@ -544,6 +515,7 @@ class CloudAudioSttEngine(
             }
 
             if (rms >= continueThreshold) {
+                voicedChunkCount++
                 lastSpeechMs = nowMs
             } else if ((nowMs - lastSpeechMs) >= silenceTimeoutMs && elapsed >= minRecordMs) {
                 return VadDecision.StopSilence(elapsed)
@@ -570,17 +542,55 @@ class CloudAudioSttEngine(
         private const val MIN_AUDIO_BYTES = 1_600L
         private const val CALIBRATION_SKIP_CHUNKS = 2
         private const val INITIAL_TAIL_RMS_CAP = 260.0
-        private const val MIN_SPEECH_RMS = 320.0
+        private const val MIN_SPEECH_RMS = 340.0
         private const val MIN_CONTINUE_RMS = 240.0
+        private const val REQUIRED_SPEECH_HITS = 2
+        private const val MIN_VOICED_CHUNKS = 2
+        private const val WHISPER_NO_SPEECH_PROB_MAX = 0.65
+        private const val WHISPER_AVG_LOGPROB_MIN = -1.2
+        private const val WHISPER_COMPRESSION_RATIO_MAX = 2.4
+
+        private val WHISPER_HALLUCINATION_EXACT = setOf(
+            "you",
+            "amara org",
+            "mbc news",
+            "subtitles by",
+            "captions by",
+            "transcribed by",
+            "thank you for watching",
+            "thanks for watching",
+            "please subscribe",
+            "like and subscribe"
+        )
+
+        private val WHISPER_HALLUCINATION_SUBSTRINGS = listOf(
+            "hay dang ky kenh",
+            "dang ky kenh",
+            "cam on cac ban da theo doi",
+            "cam on cac ban da xem",
+            "cam on quy vi da theo doi",
+            "hen gap lai cac ban trong video",
+            "subtitles by amara",
+            "phu de boi",
+            "bien tap boi",
+            "thanks for watching",
+            "thank you for watching"
+        )
 
         private val json = Json { ignoreUnknownKeys = true }
 
+        /** Mean-subtracted (AC) RMS so microphone DC bias never registers as audio energy. */
         fun computeRms(samples: ShortArray, length: Int): Double {
             if (length <= 0) return 0.0
+            var sum = 0.0
+            for (i in 0 until length) {
+                sum += samples[i].toDouble()
+            }
+            val mean = sum / length
             var sumSq = 0.0
             for (i in 0 until length) {
-                val v = samples[i].toDouble()
-                sumSq += v * v
+                val ac = samples[i].toDouble() - mean
+                sumSq += ac * ac
             }
             return sqrt(sumSq / length)
         }
@@ -656,14 +666,57 @@ class CloudAudioSttEngine(
                 ?.joinToString(" ")
                 ?.trim()
                 .orEmpty()
-            return Result.success(text)
+            return Result.success(sanitizeTranscript(text))
         }
 
         fun parseOpenAiTranscriptionResponse(rawJson: String): Result<String> {
             val root = runCatching { json.parseToJsonElement(rawJson).jsonObject }.getOrNull()
                 ?: return Result.failure(IllegalStateException("Phản hồi Whisper STT không hợp lệ."))
+
+            val segments = root["segments"]?.jsonArray
+            if (segments != null && segments.isNotEmpty()) {
+                var anyValidSegment = false
+                val keptTexts = mutableListOf<String>()
+                for (segElem in segments) {
+                    val seg = runCatching { segElem.jsonObject }.getOrNull() ?: continue
+                    val noSpeechProb = seg["no_speech_prob"]?.jsonPrimitive?.doubleOrNull
+                    val avgLogProb = seg["avg_logprob"]?.jsonPrimitive?.doubleOrNull
+                    val compressionRatio = seg["compression_ratio"]?.jsonPrimitive?.doubleOrNull
+                    val isLikelyNoiseSegment =
+                        (noSpeechProb != null && noSpeechProb >= WHISPER_NO_SPEECH_PROB_MAX) ||
+                            (avgLogProb != null && avgLogProb <= WHISPER_AVG_LOGPROB_MIN) ||
+                            (compressionRatio != null && compressionRatio >= WHISPER_COMPRESSION_RATIO_MAX)
+                    if (!isLikelyNoiseSegment) {
+                        anyValidSegment = true
+                        val segText = seg["text"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                        if (segText.isNotBlank()) {
+                            keptTexts.add(segText)
+                        }
+                    }
+                }
+                if (!anyValidSegment) {
+                    return Result.success("")
+                }
+                val fallbackText = root["text"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                val joined = keptTexts.joinToString(" ").trim().ifBlank { fallbackText }
+                return Result.success(sanitizeTranscript(joined))
+            }
+
             val text = root["text"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
-            return Result.success(text)
+            return Result.success(sanitizeTranscript(text))
+        }
+
+        internal fun sanitizeTranscript(raw: String): String {
+            val trimmed = raw.trim()
+            if (trimmed.isBlank()) return ""
+            val normalized = VietnameseTextNormalizer.stripDiacritics(trimmed)
+                .replace(Regex("[!?.,:;\"'()\\[\\]…]+"), " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+            if (normalized.isBlank()) return ""
+            if (normalized in WHISPER_HALLUCINATION_EXACT) return ""
+            if (WHISPER_HALLUCINATION_SUBSTRINGS.any { normalized.contains(it) }) return ""
+            return trimmed
         }
     }
 }

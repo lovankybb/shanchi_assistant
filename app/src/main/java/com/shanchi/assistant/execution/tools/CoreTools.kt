@@ -329,7 +329,7 @@ object CoreTools {
 
         override fun describeConfirmation(args: JsonObject): String {
             val number = args.str("phoneNumber") ?: "số này"
-            return "Bạn có chắc muốn gọi trực tiếp tới số $number không?"
+            return "Sếp có chắc muốn gọi trực tiếp tới số $number không?"
         }
 
         override suspend fun execute(args: JsonObject): ToolResult {
