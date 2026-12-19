@@ -101,21 +101,21 @@ class VoskWakeWordEngine {
 
             currentCoroutineContext().ensureActive()
 
-            val recognizers = mutableListOf<Recognizer>()
+            val recognizers = mutableListOf<RecognizerSlot>()
             val audioRecord: AudioRecord
             try {
                 audioRecord = withContext(Dispatchers.IO) {
                     for (i in models.indices) {
-                        recognizers.add(createRecognizerForModel(models[i], modelDirs[i]))
+                        recognizers.add(createRecognizerSlot(models[i], modelDirs[i]))
                     }
                     createAndStartAudioRecord()
                         ?: throw IllegalStateException("Không thể mở micro để nghe từ khóa đánh thức.")
                 }
             } catch (e: CancellationException) {
-                recognizers.forEach { runCatching { it.close() } }
+                recognizers.forEach { runCatching { it.recognizer.close() } }
                 throw e
             } catch (e: Exception) {
-                recognizers.forEach { runCatching { it.close() } }
+                recognizers.forEach { runCatching { it.recognizer.close() } }
                 Log.e(TAG, "Failed to initialize Vosk recognizer or AudioRecord", e)
                 withContext(Dispatchers.Main.immediate) {
                     onError(e.message ?: "Không thể khởi động bộ nghe wake word.")
@@ -263,7 +263,7 @@ class VoskWakeWordEngine {
 
     private fun runRecognitionLoop(
         audioRecord: AudioRecord,
-        recognizers: List<Recognizer>,
+        recognizers: List<RecognizerSlot>,
         phrases: List<String>,
         onWakeDetected: (String) -> Unit,
         onError: (String) -> Unit
@@ -333,8 +333,8 @@ class VoskWakeWordEngine {
         } finally {
             runCatching { audioRecord.stop() }
             runCatching { audioRecord.release() }
-            recognizers.forEach { recognizer ->
-                runCatching { recognizer.close() }
+            recognizers.forEach { slot ->
+                runCatching { slot.recognizer.close() }
             }
             if (activeAudioRecord === audioRecord) {
                 activeAudioRecord = null
@@ -359,47 +359,89 @@ class VoskWakeWordEngine {
     }
 
     private fun processAudioChunk(
-        recognizers: List<Recognizer>,
+        recognizers: List<RecognizerSlot>,
         buffer: ShortArray,
         read: Int,
         phrases: List<String>,
         onPartialChanged: (Int, String) -> Unit
     ): String? {
-        recognizers.forEachIndexed { index, recognizer ->
+        recognizers.forEachIndexed { index, slot ->
+            val recognizer = slot.recognizer
             val isFinal = recognizer.acceptWaveForm(buffer, read)
             if (isFinal) {
-                val finalText = WakePhraseMatcher.extractJsonText(recognizer.result, "text")
+                val finalJson = recognizer.result
+                val finalText = WakePhraseMatcher.extractJsonText(finalJson, "text")
                 if (finalText.isNotBlank() && finalText != "[unk]") {
                     Log.i(TAG, "Vosk[$index] final: '$finalText'")
                 }
-                WakePhraseMatcher.matchHypothesis(finalText, phrases)?.let { return it }
+                if (slot.isEnglish) {
+                    if (phrases.any { it.equals("hey assistant", ignoreCase = true) }) {
+                        val check = WakePhraseMatcher.verifyHeyAssistant(finalJson, isFinal = true)
+                        if (check.reason != "text_mismatch") {
+                            Log.i(TAG, "Vosk[$index] EN final check: matched=${check.matched} (${check.reason})")
+                        }
+                        if (check.matched) return "hey assistant"
+                    }
+                } else {
+                    if (phrases.any { it.equals("trợ lý đâu", ignoreCase = true) }) {
+                        WakePhraseMatcher.matchVnTroLyDau(finalText)?.let { return it }
+                    } else {
+                        WakePhraseMatcher.matchHypothesis(finalText, phrases)?.let { return it }
+                    }
+                }
             }
-            val partialText = WakePhraseMatcher.extractJsonText(recognizer.partialResult, "partial")
+
+            val partialJson = recognizer.partialResult
+            val partialText = WakePhraseMatcher.extractJsonText(partialJson, "partial")
             if (partialText.isNotBlank()) {
                 onPartialChanged(index, partialText)
             }
-            WakePhraseMatcher.matchHypothesis(partialText, phrases)?.let { return it }
+            if (slot.isEnglish) {
+                if (phrases.any { it.equals("hey assistant", ignoreCase = true) }) {
+                    val check = WakePhraseMatcher.verifyHeyAssistant(partialJson, isFinal = false)
+                    if (check.matched) {
+                        Log.i(TAG, "Vosk[$index] EN partial check: matched=true (${check.reason})")
+                        return "hey assistant"
+                    }
+                }
+            } else {
+                if (phrases.any { it.equals("trợ lý đâu", ignoreCase = true) }) {
+                    WakePhraseMatcher.matchVnTroLyDau(partialText)?.let { return it }
+                } else {
+                    WakePhraseMatcher.matchHypothesis(partialText, phrases)?.let { return it }
+                }
+            }
         }
         return null
     }
 
-    private fun createRecognizerForModel(model: Model, modelDir: File): Recognizer {
+    private data class RecognizerSlot(
+        val recognizer: Recognizer,
+        val isEnglish: Boolean
+    )
+
+    private fun createRecognizerSlot(model: Model, modelDir: File): RecognizerSlot {
+        val isEnglish = modelDir.name == WakeWordModelLang.EN.dirName
         val grammar = when (modelDir.name) {
             WakeWordModelLang.VN.dirName -> VN_WAKE_GRAMMAR
             WakeWordModelLang.EN.dirName -> EN_WAKE_GRAMMAR
             else -> null
         }
-        if (grammar != null) {
-            val grammarRec = runCatching {
+        val recognizer = if (grammar != null) {
+            runCatching {
                 Recognizer(model, SAMPLE_RATE_HZ, grammar).also {
                     Log.i(TAG, "Created grammar Recognizer for '${modelDir.name}': $grammar")
                 }
             }.onFailure { err ->
                 Log.w(TAG, "Grammar Recognizer failed for '${modelDir.name}', falling back to free-form", err)
-            }.getOrNull()
-            if (grammarRec != null) return grammarRec
+            }.getOrNull() ?: Recognizer(model, SAMPLE_RATE_HZ)
+        } else {
+            Recognizer(model, SAMPLE_RATE_HZ)
         }
-        return Recognizer(model, SAMPLE_RATE_HZ)
+
+        runCatching { recognizer.setWords(true) }
+        runCatching { recognizer.setPartialWords(true) }
+        return RecognizerSlot(recognizer = recognizer, isEnglish = isEnglish)
     }
 
     private fun monotonicNowMs(): Long = System.nanoTime() / 1_000_000L
@@ -410,7 +452,9 @@ class VoskWakeWordEngine {
         private const val CHUNK_SAMPLES = 1_600 // 100ms at 16kHz
         private const val BYTES_PER_SAMPLE = 2
         private const val WAKE_COOLDOWN_MS = 2_000L
-        private const val VN_WAKE_GRAMMAR = """["trợ lý đâu", "[unk]"]"""
-        private const val EN_WAKE_GRAMMAR = """["hey assistant", "[unk]"]"""
+        private const val VN_WAKE_GRAMMAR =
+            """["trợ lý đâu", "chợ lý đâu", "[unk]"]"""
+        private const val EN_WAKE_GRAMMAR =
+            """["hey assistant", "hey", "hey there", "hey you", "hey google", "hey siri", "hello", "hi", "okay", "yes", "no", "thank you", "[unk]"]"""
     }
 }

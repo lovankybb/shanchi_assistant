@@ -4,15 +4,44 @@ import com.shanchi.assistant.brain.VietnameseTextNormalizer
 import com.shanchi.assistant.core.model.AssistantConfig
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.floatOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+
+data class VoskWordToken(
+    val word: String,
+    val conf: Float,
+    val startSec: Float,
+    val endSec: Float
+) {
+    val durationSec: Float get() = (endSec - startSec).coerceAtLeast(0f)
+}
+
+data class EnWakeCheckResult(
+    val matched: Boolean,
+    val reason: String
+)
 
 object WakePhraseMatcher {
 
     val FIXED_WAKE_PHRASES: List<String> = AssistantConfig.FIXED_WAKE_PHRASES
+    private val VN_WAKE_CANDIDATES: List<String> = listOf(
+        AssistantConfig.WAKE_PHRASE_VI,
+        "chợ lý đâu"
+    )
 
     private val PHRASE_SPLIT_REGEX = Regex("[,\\n]+")
     private val WHITESPACE_REGEX = Regex("\\s+")
     private val json = Json { ignoreUnknownKeys = true }
+
+    private const val FINAL_MIN_ASSISTANT_CONF = 0.72f
+    private const val FINAL_MIN_ASSISTANT_DUR_SEC = 0.30f
+    private const val FINAL_MAX_WORD_GAP_SEC = 0.65f
+
+    private const val PARTIAL_MIN_ASSISTANT_CONF = 0.82f
+    private const val PARTIAL_MIN_ASSISTANT_DUR_SEC = 0.38f
+    private const val PARTIAL_MAX_WORD_GAP_SEC = 0.55f
 
     fun parsePhrases(raw: String): List<String> =
         raw.split(PHRASE_SPLIT_REGEX)
@@ -21,6 +50,86 @@ object WakePhraseMatcher {
 
     fun matchFixedWakePhrase(hypothesisText: String): String? =
         matchHypothesis(hypothesisText, FIXED_WAKE_PHRASES)
+
+    fun matchVnTroLyDau(hypothesisText: String): String? {
+        val matched = matchHypothesis(hypothesisText, VN_WAKE_CANDIDATES)
+        return if (matched != null) AssistantConfig.WAKE_PHRASE_VI else null
+    }
+
+    fun parseWordTokens(jsonStr: String, arrayKey: String): List<VoskWordToken> {
+        if (jsonStr.isBlank()) return emptyList()
+        return runCatching {
+            val obj = json.parseToJsonElement(jsonStr).jsonObject
+            val arr = obj[arrayKey]?.jsonArray ?: return@runCatching emptyList()
+            arr.mapNotNull { elem ->
+                val item = elem.jsonObject
+                val word = item["word"]?.jsonPrimitive?.content?.trim().orEmpty()
+                if (word.isBlank()) return@mapNotNull null
+                val conf = item["conf"]?.jsonPrimitive?.floatOrNull ?: 1.0f
+                val start = item["start"]?.jsonPrimitive?.floatOrNull ?: 0.0f
+                val end = item["end"]?.jsonPrimitive?.floatOrNull ?: start
+                VoskWordToken(word = word, conf = conf, startSec = start, endSec = end)
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    /**
+     * Strict verification for "hey assistant" so bare "hey" or short noise never triggers,
+     * requiring a well-pronounced "assistant" token closely following "hey".
+     */
+    fun verifyHeyAssistant(jsonStr: String, isFinal: Boolean): EnWakeCheckResult {
+        val textKey = if (isFinal) "text" else "partial"
+        val wordsKey = if (isFinal) "result" else "partial_result"
+        val text = extractJsonText(jsonStr, textKey)
+        if (matchHypothesis(text, listOf(AssistantConfig.WAKE_PHRASE_EN)) == null) {
+            return EnWakeCheckResult(false, "text_mismatch")
+        }
+
+        val tokens = parseWordTokens(jsonStr, wordsKey)
+        if (tokens.isEmpty()) {
+            return if (isFinal) {
+                EnWakeCheckResult(true, "final_no_word_metadata")
+            } else {
+                EnWakeCheckResult(false, "partial_missing_word_metadata")
+            }
+        }
+
+        val minConf = if (isFinal) FINAL_MIN_ASSISTANT_CONF else PARTIAL_MIN_ASSISTANT_CONF
+        val minDur = if (isFinal) FINAL_MIN_ASSISTANT_DUR_SEC else PARTIAL_MIN_ASSISTANT_DUR_SEC
+        val maxGap = if (isFinal) FINAL_MAX_WORD_GAP_SEC else PARTIAL_MAX_WORD_GAP_SEC
+
+        var bestRejection = "pair_not_found"
+        for (i in 0 until tokens.size - 1) {
+            val first = tokens[i]
+            val second = tokens[i + 1]
+            if (!first.word.equals("hey", ignoreCase = true) ||
+                !second.word.equals("assistant", ignoreCase = true)
+            ) {
+                continue
+            }
+
+            val gap = second.startSec - first.endSec
+            val dur = second.durationSec
+            if (gap > maxGap) {
+                bestRejection = "gap_too_large(gap=$gap)"
+                continue
+            }
+            if (dur < minDur) {
+                bestRejection = "assistant_too_short(dur=$dur)"
+                continue
+            }
+            if (second.conf < minConf) {
+                bestRejection = "assistant_low_conf(conf=${second.conf})"
+                continue
+            }
+            return EnWakeCheckResult(
+                matched = true,
+                reason = "ok(isFinal=$isFinal,conf=${second.conf},dur=$dur,gap=$gap)"
+            )
+        }
+
+        return EnWakeCheckResult(false, bestRejection)
+    }
 
     fun extractJsonText(jsonStr: String, key: String): String {
         if (jsonStr.isBlank()) return ""

@@ -10,6 +10,11 @@ class WakeWordBeepPlayer {
         var toneGenerator: ToneGenerator? = null
         try {
             val started = runCatching {
+                ToneGenerator(AudioManager.STREAM_MUSIC, BEEP_VOLUME).also { generator ->
+                    toneGenerator = generator
+                    generator.startTone(ToneGenerator.TONE_PROP_BEEP, BEEP_DURATION_MS)
+                }
+            }.isSuccess || runCatching {
                 ToneGenerator(AudioManager.STREAM_NOTIFICATION, BEEP_VOLUME).also { generator ->
                     toneGenerator = generator
                     generator.startTone(ToneGenerator.TONE_PROP_BEEP, BEEP_DURATION_MS)
@@ -25,8 +30,8 @@ class WakeWordBeepPlayer {
     }
 
     companion object {
-        private const val BEEP_VOLUME = 85
-        private const val BEEP_DURATION_MS = 120
-        private const val POST_BEEP_DELAY_MS = 220L
+        private const val BEEP_VOLUME = 75
+        private const val BEEP_DURATION_MS = 110
+        private const val POST_BEEP_DELAY_MS = 140L
     }
 }

@@ -118,6 +118,68 @@ class WakePhraseMatcherTest {
     }
 
     @Test
+    fun verifyHeyAssistantRequiresWellPronouncedAssistantAndRejectsStaleHey() {
+        val validFinal = """
+            {
+              "result": [
+                {"conf": 0.90, "start": 0.50, "end": 0.80, "word": "hey"},
+                {"conf": 0.91, "start": 0.85, "end": 1.40, "word": "assistant"}
+              ],
+              "text": "hey assistant"
+            }
+        """.trimIndent()
+        assertEquals(true, WakePhraseMatcher.verifyHeyAssistant(validFinal, isFinal = true).matched)
+
+        // Rejects stale "hey" spoken > 1s earlier
+        val staleGap = """
+            {
+              "result": [
+                {"conf": 0.90, "start": 0.50, "end": 0.80, "word": "hey"},
+                {"conf": 0.95, "start": 2.10, "end": 2.65, "word": "assistant"}
+              ],
+              "text": "hey assistant"
+            }
+        """.trimIndent()
+        assertEquals(false, WakePhraseMatcher.verifyHeyAssistant(staleGap, isFinal = true).matched)
+
+        // Rejects low-confidence hallucinated "assistant"
+        val lowConf = """
+            {
+              "result": [
+                {"conf": 0.92, "start": 0.50, "end": 0.80, "word": "hey"},
+                {"conf": 0.45, "start": 0.84, "end": 1.30, "word": "assistant"}
+              ],
+              "text": "hey assistant"
+            }
+        """.trimIndent()
+        assertEquals(false, WakePhraseMatcher.verifyHeyAssistant(lowConf, isFinal = true).matched)
+
+        // Rejects tiny clipped noise on "assistant"
+        val tooShort = """
+            {
+              "partial_result": [
+                {"conf": 0.90, "start": 0.50, "end": 0.75, "word": "hey"},
+                {"conf": 0.90, "start": 0.80, "end": 0.95, "word": "assistant"}
+              ],
+              "partial": "hey assistant"
+            }
+        """.trimIndent()
+        assertEquals(false, WakePhraseMatcher.verifyHeyAssistant(tooShort, isFinal = false).matched)
+
+        // Rejects bare "hey"
+        val bareHey = """{"result": [{"conf": 0.95, "start": 0.50, "end": 0.80, "word": "hey"}], "text": "hey"}"""
+        assertEquals(false, WakePhraseMatcher.verifyHeyAssistant(bareHey, isFinal = true).matched)
+    }
+
+    @Test
+    fun matchVnTroLyDauAcceptsChoLyDauPhoneticVariantAndRejectsPartial() {
+        assertEquals("trợ lý đâu", WakePhraseMatcher.matchVnTroLyDau("trợ lý đâu"))
+        assertEquals("trợ lý đâu", WakePhraseMatcher.matchVnTroLyDau("chợ lý đâu"))
+        assertNull(WakePhraseMatcher.matchVnTroLyDau("trợ lý"))
+        assertNull(WakePhraseMatcher.matchVnTroLyDau("xin chào"))
+    }
+
+    @Test
     fun matchHypothesisSkipsBlankPhrasesAndHandlesEmptyInputs() {
         assertNull(WakePhraseMatcher.matchHypothesis("", listOf("assistant")))
         assertNull(WakePhraseMatcher.matchHypothesis("   ", listOf("assistant")))
