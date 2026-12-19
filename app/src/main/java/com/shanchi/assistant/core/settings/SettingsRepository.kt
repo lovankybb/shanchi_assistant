@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.shanchi.assistant.BuildConfig
 import com.shanchi.assistant.core.model.AssistantConfig
+import com.shanchi.assistant.core.model.BubbleStyle
 import com.shanchi.assistant.core.model.LlmProviderType
 import com.shanchi.assistant.core.model.SttMode
 import com.shanchi.assistant.core.model.TtsMode
@@ -42,6 +43,7 @@ class SettingsRepository(private val context: Context) {
         val COMMAND_SILENCE_TIMEOUT_MS = longPreferencesKey("command_silence_timeout_ms")
         val COMMAND_MAX_DURATION_MS = longPreferencesKey("command_max_duration_ms")
         val COMMAND_NO_SPEECH_TIMEOUT_MS = longPreferencesKey("command_no_speech_timeout_ms")
+        val BUBBLE_STYLE = stringPreferencesKey("bubble_style")
     }
 
     val configFlow: Flow<AssistantConfig> = context.shanchiDataStore.data.map { prefs ->
@@ -63,6 +65,10 @@ class SettingsRepository(private val context: Context) {
         val wakeWordModelMode = prefs[Keys.WAKE_WORD_MODEL_MODE]
             ?.let { runCatching { WakeWordModelMode.valueOf(it) }.getOrNull() }
             ?: WakeWordModelMode.AUTO
+
+        val bubbleStyle = prefs[Keys.BUBBLE_STYLE]
+            ?.let { runCatching { BubbleStyle.valueOf(it) }.getOrNull() }
+            ?: BubbleStyle.CORGI
 
         AssistantConfig(
             providerType = provider,
@@ -89,7 +95,8 @@ class SettingsRepository(private val context: Context) {
             ),
             commandNoSpeechTimeoutMs = AssistantConfig.clampNoSpeechTimeoutMs(
                 prefs[Keys.COMMAND_NO_SPEECH_TIMEOUT_MS] ?: AssistantConfig.DEFAULT_COMMAND_NO_SPEECH_MS
-            )
+            ),
+            bubbleStyle = bubbleStyle
         )
     }
 
@@ -117,6 +124,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.COMMAND_SILENCE_TIMEOUT_MS] = AssistantConfig.clampSilenceTimeoutMs(updated.commandSilenceTimeoutMs)
             prefs[Keys.COMMAND_MAX_DURATION_MS] = AssistantConfig.clampMaxDurationMs(updated.commandMaxDurationMs)
             prefs[Keys.COMMAND_NO_SPEECH_TIMEOUT_MS] = AssistantConfig.clampNoSpeechTimeoutMs(updated.commandNoSpeechTimeoutMs)
+            prefs[Keys.BUBBLE_STYLE] = updated.bubbleStyle.name
         }
     }
 }

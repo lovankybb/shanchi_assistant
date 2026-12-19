@@ -1,9 +1,17 @@
 package com.shanchi.assistant.ui.settings
 
-import androidx.compose.animation.AnimatedVisibility
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -16,12 +24,17 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -29,6 +42,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -53,16 +67,24 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import com.shanchi.assistant.brain.llm.GeminiHttpHelper
 import com.shanchi.assistant.core.model.AssistantConfig
+import com.shanchi.assistant.core.model.BubbleStyle
 import com.shanchi.assistant.core.model.LlmProviderType
 import com.shanchi.assistant.core.model.SttMode
 import com.shanchi.assistant.core.model.TtsMode
 import com.shanchi.assistant.core.model.WakeWordModelMode
 import com.shanchi.assistant.core.permissions.PermissionStatus
+import com.shanchi.assistant.service.AssistantBubbleController
+import com.shanchi.assistant.service.BubbleMode
+import com.shanchi.assistant.service.CorgiBubbleView
+import com.shanchi.assistant.service.GeminiSiriBubbleView
 import com.shanchi.assistant.ui.permissions.PermissionsChecklistCard
 import com.shanchi.assistant.ui.theme.ShanchiColors
 import com.shanchi.assistant.voice.SpeechServiceInfo
@@ -72,6 +94,13 @@ import com.shanchi.assistant.voice.wakeword.WakeWordModelLang
 import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.roundToInt
+
+private enum class SettingsSection(val title: String) {
+    WAKE_AND_BUBBLE("Tiện ích & Gọi rảnh tay"),
+    VOICE_AND_SPEECH("Giọng nói & Ghi âm"),
+    AI_AND_API("Bộ não AI & API"),
+    PERMISSIONS("Quyền hệ thống")
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -84,7 +113,9 @@ fun SettingsScreen(
     ttsVietnameseReady: Boolean,
     systemTtsVietnameseReady: Boolean,
     speechServiceInfo: SpeechServiceInfo,
+    resetToRootKey: Int = 0,
     onToggleOverlay: (Boolean) -> Unit,
+    onSelectBubbleStyle: (BubbleStyle) -> Unit,
     onToggleWakeWord: (Boolean) -> Unit,
     onDownloadModel: (WakeWordModelLang) -> Unit,
     onCancelDownload: (WakeWordModelLang) -> Unit,
@@ -122,6 +153,7 @@ fun SettingsScreen(
     var wakeWordBeepEnabled by remember { mutableStateOf(config.wakeWordBeepEnabled) }
     var commandSilenceTimeoutMs by remember { mutableLongStateOf(config.commandSilenceTimeoutMs) }
     var commandMaxDurationMs by remember { mutableLongStateOf(config.commandMaxDurationMs) }
+    var bubbleStyle by remember { mutableStateOf(config.bubbleStyle) }
     var hasUnsavedEdits by remember { mutableStateOf(false) }
     var isSaving by remember { mutableStateOf(false) }
     var saveDialogResult by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
@@ -129,12 +161,24 @@ fun SettingsScreen(
     var testingApi by remember { mutableStateOf(false) }
     var ttsTestStatus by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
     var testingTts by remember { mutableStateOf(false) }
+    var activeSection by remember { mutableStateOf<SettingsSection?>(null) }
+
+    LaunchedEffect(resetToRootKey) {
+        if (resetToRootKey > 0) {
+            activeSection = null
+        }
+    }
+
+    BackHandler(enabled = activeSection != null) {
+        activeSection = null
+    }
 
     LaunchedEffect(config) {
         wakeWordEnabled = config.wakeWordEnabled
         wakeWordModelMode = config.wakeWordModelMode
         sttMode = config.sttMode
         ttsEnabled = config.ttsEnabled
+        bubbleStyle = config.bubbleStyle
         if (!hasUnsavedEdits) {
             providerType = config.providerType
             geminiApiKey = config.geminiApiKey
@@ -224,6 +268,61 @@ fun SettingsScreen(
         LlmProviderType.LOCAL_ONLY -> "Chỉ Local Router"
     }
 
+    val coreGrantedCount = listOf(
+        permissionStatus.recordAudio,
+        permissionStatus.overlay,
+        permissionStatus.accessibility,
+        permissionStatus.notifications
+    ).count { it }
+    val needsPermissionsAttention = coreGrantedCount < 4
+    val permissionsSummary = if (needsPermissionsAttention) {
+        "Đã cấp $coreGrantedCount/4 quyền cốt lõi"
+    } else {
+        "4/4 quyền cốt lõi đã sẵn sàng"
+    }
+
+    val saveCurrentSettings: () -> Unit = {
+        if (!isSaving) {
+            isSaving = true
+            val nextConfig = AssistantConfig(
+                providerType = providerType,
+                geminiApiKey = geminiApiKey,
+                geminiModel = AssistantConfig.normalizeGeminiModel(geminiModel),
+                openAiBaseUrl = openAiBaseUrl.ifBlank { "https://api.openai.com/v1" },
+                openAiApiKey = openAiApiKey,
+                openAiModel = openAiModel.ifBlank { "gpt-4o-mini" },
+                speechLanguage = speechLanguage,
+                sttMode = sttMode,
+                ttsEnabled = ttsEnabled,
+                ttsMode = ttsMode,
+                cloudTtsVoice = cloudTtsVoice,
+                preferLocalRouter = preferLocalRouter,
+                wakeWordEnabled = wakeWordEnabled,
+                wakeWordBackgroundEnabled = wakeWordBackgroundEnabled,
+                wakeWordModelMode = wakeWordModelMode,
+                wakeWordBeepEnabled = wakeWordBeepEnabled,
+                commandSilenceTimeoutMs = AssistantConfig.clampSilenceTimeoutMs(commandSilenceTimeoutMs),
+                commandMaxDurationMs = AssistantConfig.clampMaxDurationMs(commandMaxDurationMs),
+                commandNoSpeechTimeoutMs = config.commandNoSpeechTimeoutMs,
+                bubbleStyle = bubbleStyle
+            )
+            scope.launch {
+                val result = onSave(nextConfig)
+                isSaving = false
+                result.fold(
+                    onSuccess = { msg ->
+                        hasUnsavedEdits = false
+                        saveDialogResult = true to msg
+                    },
+                    onFailure = { err ->
+                        saveDialogResult = false to (err.message?.takeIf { it.isNotBlank() }
+                            ?: "Không thể lưu cài đặt. Vui lòng thử lại.")
+                    }
+                )
+            }
+        }
+    }
+
     saveDialogResult?.let { (success, message) ->
         AlertDialog(
             onDismissRequest = { saveDialogResult = null },
@@ -264,585 +363,630 @@ fun SettingsScreen(
         )
     }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        // Group 1: Floating Bubble & Wake Word
-        item {
-            ExpandableSettingsGroup(
-                title = "Tiện ích & Gọi rảnh tay",
-                summary = wakeSummary,
-                initiallyExpanded = true
+    AnimatedContent(
+        targetState = activeSection,
+        transitionSpec = {
+            if (targetState != null) {
+                (slideInHorizontally { it / 3 } + fadeIn()) togetherWith
+                    (slideOutHorizontally { -it / 4 } + fadeOut())
+            } else {
+                (slideInHorizontally { -it / 3 } + fadeIn()) togetherWith
+                    (slideOutHorizontally { it / 4 } + fadeOut())
+            }
+        },
+        label = "settingsSectionNav"
+    ) { section ->
+        if (section == null) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                SettingSwitchRow(
-                    title = "Bong bóng nổi",
-                    subtitle = "Quả cầu điều khiển nhanh trên mọi ứng dụng",
-                    checked = overlayRunning,
-                    switchColors = switchColors,
-                    onCheckedChange = onToggleOverlay
-                )
-
-                HorizontalDivider(color = ShanchiColors.BorderSoft)
-
-                WakeWordStatusSection(
-                    wakeWordEnabled = wakeWordEnabled,
-                    wakeWordModelMode = wakeWordModelMode,
-                    wakeWordState = wakeWordState,
-                    modelInstallStates = modelInstallStates,
-                    switchColors = switchColors,
-                    onToggleWakeWord = { enabled ->
-                        wakeWordEnabled = enabled
-                        onToggleWakeWord(enabled)
-                    },
-                    onDownloadMissingModels = onDownloadMissingModels,
-                    onEnableBilingualForAssistant = onEnableBilingualForAssistant
-                )
-
-                SettingSwitchRow(
-                    title = "Lắng nghe cả khi chạy nền",
-                    checked = wakeWordBackgroundEnabled,
-                    switchColors = switchColors,
-                    onCheckedChange = {
-                        wakeWordBackgroundEnabled = it
-                        hasUnsavedEdits = true
-                    }
-                )
-
-                SettingSwitchRow(
-                    title = "Phát tiếng \"tít\" khi đánh thức",
-                    checked = wakeWordBeepEnabled,
-                    switchColors = switchColors,
-                    onCheckedChange = {
-                        wakeWordBeepEnabled = it
-                        hasUnsavedEdits = true
-                    }
-                )
-
-                HorizontalDivider(color = ShanchiColors.BorderSoft)
-
-                Text(
-                    text = "Câu đánh thức & Mô hình offline",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = ShanchiColors.TextSecondary
-                )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("Trợ lý đâu", "Hey assistant").forEach { phrase ->
-                        FilterChip(
-                            selected = true,
-                            onClick = {},
-                            label = { Text(phrase, style = MaterialTheme.typography.labelMedium) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = ShanchiColors.SkyBlueMist,
-                                selectedLabelColor = ShanchiColors.SkyBlueDeep
-                            )
-                        )
-                    }
-                }
-
-                WakeWordModelMode.entries.forEach { option ->
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        RadioButton(
-                            selected = wakeWordModelMode == option,
-                            colors = radioColors,
-                            onClick = {
-                                wakeWordModelMode = option
-                                hasUnsavedEdits = true
-                            }
-                        )
-                        Text(option.label, style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-
-                WakeWordModelLang.entries.forEach { lang ->
-                    WakeWordModelRow(
-                        lang = lang,
-                        state = modelInstallStates[lang] ?: ModelInstallState.NotInstalled,
-                        onDownload = { onDownloadModel(lang) },
-                        onCancel = { onCancelDownload(lang) },
-                        onDelete = { onDeleteModel(lang) }
+                item {
+                    SettingsCategoryCard(
+                        icon = Icons.Default.AutoAwesome,
+                        title = SettingsSection.WAKE_AND_BUBBLE.title,
+                        summary = wakeSummary,
+                        onClick = { activeSection = SettingsSection.WAKE_AND_BUBBLE }
                     )
+                }
+                item {
+                    SettingsCategoryCard(
+                        icon = Icons.Default.GraphicEq,
+                        title = SettingsSection.VOICE_AND_SPEECH.title,
+                        summary = voiceSummary,
+                        hasAttention = needsSttKeyWarning || needsTtsWarning,
+                        onClick = { activeSection = SettingsSection.VOICE_AND_SPEECH }
+                    )
+                }
+                item {
+                    SettingsCategoryCard(
+                        icon = Icons.Default.Psychology,
+                        title = SettingsSection.AI_AND_API.title,
+                        summary = aiSummary,
+                        onClick = { activeSection = SettingsSection.AI_AND_API }
+                    )
+                }
+                item {
+                    SettingsCategoryCard(
+                        icon = Icons.Default.Security,
+                        title = SettingsSection.PERMISSIONS.title,
+                        summary = permissionsSummary,
+                        hasAttention = needsPermissionsAttention,
+                        onClick = { activeSection = SettingsSection.PERMISSIONS }
+                    )
+                }
+                if (hasUnsavedEdits) {
+                    item {
+                        SettingsSaveButton(
+                            isSaving = isSaving,
+                            onClick = saveCurrentSettings
+                        )
+                    }
                 }
             }
-        }
-
-        // Group 2: Voice, STT & TTS
-        item {
-            ExpandableSettingsGroup(
-                title = "Giọng nói & Ghi âm",
-                summary = voiceSummary,
-                initiallyExpanded = needsSttKeyWarning || needsTtsWarning,
-                hasAttention = needsSttKeyWarning || needsTtsWarning
-            ) {
-                if (needsSttKeyWarning) {
-                    val isSystemOnly = config.sttMode == SttMode.SYSTEM
-                    val msg = if (isSystemOnly) {
-                        "Máy thiếu Google Speech Services nên chế độ 'Hệ thống' không hoạt động. Chuyển sang 'Tự động (Cloud STT)'?"
-                    } else {
-                        "Máy thiếu Google Speech Services. Hãy nhập Gemini hoặc OpenAI/Groq Key ở nhóm AI bên dưới để dùng giọng nói."
-                    }
-                    NoticeBanner(
-                        text = msg,
-                        actionLabel = if (isSystemOnly) "Chuyển" else null,
-                        onAction = if (isSystemOnly) onSwitchToAutoStt else null
-                    )
-                }
-
-                if (!systemTtsVietnameseReady && ttsEnabled) {
-                    if (needsTtsWarning) {
-                        NoticeBanner(
-                            text = if (ttsMode == TtsMode.SYSTEM) {
-                                "Máy chưa có gói giọng đọc tiếng Việt (Android TTS). Hãy cài Google TTS hoặc chuyển sang chế độ Tự động / Cloud TTS."
-                            } else {
-                                "Máy chưa có gói giọng đọc tiếng Việt hệ thống. Hãy cài Google TTS hoặc nhập Gemini/OpenAI Key để dùng Cloud TTS."
-                            },
-                            actionLabel = "Cài đặt",
-                            onAction = onOpenTtsSettings
-                        )
-                    } else {
-                        Text(
-                            text = "Máy thiếu giọng đọc hệ thống tiếng Việt — Shanchi sẽ tự động dùng Cloud TTS ($cloudTtsVoice).",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = ShanchiColors.SkyBlueDeep
-                        )
-                    }
-                }
-
-                SettingSwitchRow(
-                    title = "Tự động trả lời bằng giọng nói",
-                    subtitle = if (ttsEnabled) {
-                        "Trợ lý sẽ tự động đọc to phản hồi (tắt khi không cần thiết)"
-                    } else {
-                        "Đang tắt — trợ lý chỉ hiển thị văn bản (vẫn có thể bấm nút loa để nghe lại)"
-                    },
-                    checked = ttsEnabled,
-                    switchColors = switchColors,
-                    onCheckedChange = { enabled ->
-                        ttsEnabled = enabled
-                        ttsTestStatus = null
-                        onToggleTtsEnabled(enabled)
-                    }
+        } else {
+            Column(modifier = Modifier.fillMaxSize()) {
+                SettingsSubpageHeader(
+                    title = section.title,
+                    hasUnsavedEdits = hasUnsavedEdits && section != SettingsSection.PERMISSIONS,
+                    onBack = { activeSection = null }
                 )
-
-                if (ttsEnabled) {
-                    Text(
-                        text = "Chế độ giọng đọc phản hồi (TTS)",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = ShanchiColors.TextSecondary
-                    )
-                    TtsMode.entries.forEach { option ->
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            RadioButton(
-                                selected = ttsMode == option,
-                                colors = radioColors,
-                                onClick = {
-                                    ttsMode = option
-                                    hasUnsavedEdits = true
-                                    ttsTestStatus = null
-                                }
-                            )
-                            Text(option.label, style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-
-                    if (ttsMode != TtsMode.SYSTEM) {
-                        Text(
-                            text = "Giọng đọc Cloud AI",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = ShanchiColors.TextSecondary
-                        )
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            AssistantConfig.CLOUD_TTS_VOICES.forEach { voice ->
-                                FilterChip(
-                                    selected = cloudTtsVoice == voice,
-                                    onClick = {
-                                        cloudTtsVoice = voice
-                                        hasUnsavedEdits = true
-                                        ttsTestStatus = null
-                                    },
-                                    label = { Text(voice, style = MaterialTheme.typography.labelSmall) },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = ShanchiColors.SkyBlueMist,
-                                        selectedLabelColor = ShanchiColors.SkyBlueDeep
+                HorizontalDivider(color = ShanchiColors.BorderSoft)
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    when (section) {
+                        SettingsSection.WAKE_AND_BUBBLE -> {
+                            item {
+                                SettingsSectionCard {
+                                    SettingSwitchRow(
+                                        title = "Bong bóng nổi",
+                                        subtitle = if (bubbleStyle == BubbleStyle.CORGI) {
+                                            "Trợ lý Corgi sống động điều khiển nhanh trên mọi ứng dụng"
+                                        } else {
+                                            "Quả cầu điều khiển nhanh trên mọi ứng dụng"
+                                        },
+                                        checked = overlayRunning,
+                                        switchColors = switchColors,
+                                        onCheckedChange = onToggleOverlay
                                     )
-                                )
-                            }
-                        }
-                    }
 
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        OutlinedButton(
-                            enabled = !testingTts,
-                            onClick = {
-                                if (testingTts) return@OutlinedButton
-                                testingTts = true
-                                ttsTestStatus = null
-                                val draftConfig = AssistantConfig(
-                                    providerType = providerType,
-                                    geminiApiKey = geminiApiKey,
-                                    geminiModel = AssistantConfig.normalizeGeminiModel(geminiModel),
-                                    openAiBaseUrl = openAiBaseUrl.ifBlank { "https://api.openai.com/v1" },
-                                    openAiApiKey = openAiApiKey,
-                                    openAiModel = openAiModel.ifBlank { "gpt-4o-mini" },
-                                    speechLanguage = speechLanguage,
-                                    sttMode = sttMode,
-                                    ttsEnabled = true,
-                                    ttsMode = ttsMode,
-                                    cloudTtsVoice = cloudTtsVoice,
-                                    preferLocalRouter = preferLocalRouter,
-                                    wakeWordEnabled = wakeWordEnabled,
-                                    wakeWordBackgroundEnabled = wakeWordBackgroundEnabled,
-                                    wakeWordModelMode = wakeWordModelMode,
-                                    wakeWordBeepEnabled = wakeWordBeepEnabled,
-                                    commandSilenceTimeoutMs = AssistantConfig.clampSilenceTimeoutMs(commandSilenceTimeoutMs),
-                                    commandMaxDurationMs = AssistantConfig.clampMaxDurationMs(commandMaxDurationMs),
-                                    commandNoSpeechTimeoutMs = config.commandNoSpeechTimeoutMs
-                                )
-                                scope.launch {
-                                    val res = onTestTts(draftConfig)
-                                    ttsTestStatus = res.fold(
-                                        onSuccess = { true to it },
-                                        onFailure = { false to (it.message ?: "Không phát được giọng nói.") }
+                                    BubbleStylePreviewCard(
+                                        selectedStyle = bubbleStyle,
+                                        onSelectStyle = { nextStyle ->
+                                            bubbleStyle = nextStyle
+                                            onSelectBubbleStyle(nextStyle)
+                                        }
                                     )
-                                    testingTts = false
+
+                                    HorizontalDivider(color = ShanchiColors.BorderSoft)
+
+                                    WakeWordStatusSection(
+                                        wakeWordEnabled = wakeWordEnabled,
+                                        wakeWordModelMode = wakeWordModelMode,
+                                        wakeWordState = wakeWordState,
+                                        modelInstallStates = modelInstallStates,
+                                        switchColors = switchColors,
+                                        onToggleWakeWord = { enabled ->
+                                            wakeWordEnabled = enabled
+                                            onToggleWakeWord(enabled)
+                                        },
+                                        onDownloadMissingModels = onDownloadMissingModels,
+                                        onEnableBilingualForAssistant = onEnableBilingualForAssistant
+                                    )
+
+                                    SettingSwitchRow(
+                                        title = "Lắng nghe cả khi chạy nền",
+                                        checked = wakeWordBackgroundEnabled,
+                                        switchColors = switchColors,
+                                        onCheckedChange = {
+                                            wakeWordBackgroundEnabled = it
+                                            hasUnsavedEdits = true
+                                        }
+                                    )
+
+                                    SettingSwitchRow(
+                                        title = "Phát tiếng \"tít\" khi đánh thức",
+                                        checked = wakeWordBeepEnabled,
+                                        switchColors = switchColors,
+                                        onCheckedChange = {
+                                            wakeWordBeepEnabled = it
+                                            hasUnsavedEdits = true
+                                        }
+                                    )
+
+                                    HorizontalDivider(color = ShanchiColors.BorderSoft)
+
+                                    Text(
+                                        text = "Câu đánh thức & Mô hình offline",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = ShanchiColors.TextSecondary
+                                    )
+                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        listOf("Trợ lý đâu", "Hey assistant").forEach { phrase ->
+                                            FilterChip(
+                                                selected = true,
+                                                onClick = {},
+                                                label = { Text(phrase, style = MaterialTheme.typography.labelMedium) },
+                                                colors = FilterChipDefaults.filterChipColors(
+                                                    selectedContainerColor = ShanchiColors.SkyBlueMist,
+                                                    selectedLabelColor = ShanchiColors.SkyBlueDeep
+                                                )
+                                            )
+                                        }
+                                    }
+
+                                    WakeWordModelMode.entries.forEach { option ->
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            RadioButton(
+                                                selected = wakeWordModelMode == option,
+                                                colors = radioColors,
+                                                onClick = {
+                                                    wakeWordModelMode = option
+                                                    hasUnsavedEdits = true
+                                                }
+                                            )
+                                            Text(option.label, style = MaterialTheme.typography.bodySmall)
+                                        }
+                                    }
+
+                                    WakeWordModelLang.entries.forEach { lang ->
+                                        WakeWordModelRow(
+                                            lang = lang,
+                                            state = modelInstallStates[lang] ?: ModelInstallState.NotInstalled,
+                                            onDownload = { onDownloadModel(lang) },
+                                            onCancel = { onCancelDownload(lang) },
+                                            onDelete = { onDeleteModel(lang) }
+                                        )
+                                    }
                                 }
-                            },
-                            shape = RoundedCornerShape(50),
-                            border = BorderStroke(1.dp, ShanchiColors.BorderSoft)
-                        ) {
-                            Text(if (testingTts) "Đang phát..." else "Nghe thử giọng nói")
+                            }
+                            item {
+                                SettingsSaveButton(
+                                    isSaving = isSaving,
+                                    onClick = saveCurrentSettings
+                                )
+                            }
+                        }
+
+                        SettingsSection.VOICE_AND_SPEECH -> {
+                            item {
+                                SettingsSectionCard {
+                                    if (needsSttKeyWarning) {
+                                        val isSystemOnly = config.sttMode == SttMode.SYSTEM
+                                        val msg = if (isSystemOnly) {
+                                            "Máy thiếu Google Speech Services nên chế độ 'Hệ thống' không hoạt động. Chuyển sang 'Tự động (Cloud STT)'?"
+                                        } else {
+                                            "Máy thiếu Google Speech Services. Hãy nhập Gemini hoặc OpenAI/Groq Key ở mục Bộ não AI để dùng giọng nói."
+                                        }
+                                        NoticeBanner(
+                                            text = msg,
+                                            actionLabel = if (isSystemOnly) "Chuyển" else null,
+                                            onAction = if (isSystemOnly) onSwitchToAutoStt else null
+                                        )
+                                    }
+
+                                    if (!systemTtsVietnameseReady && ttsEnabled) {
+                                        if (needsTtsWarning) {
+                                            NoticeBanner(
+                                                text = if (ttsMode == TtsMode.SYSTEM) {
+                                                    "Máy chưa có gói giọng đọc tiếng Việt (Android TTS). Hãy cài Google TTS hoặc chuyển sang chế độ Tự động / Cloud TTS."
+                                                } else {
+                                                    "Máy chưa có gói giọng đọc tiếng Việt hệ thống. Hãy cài Google TTS hoặc nhập Gemini/OpenAI Key để dùng Cloud TTS."
+                                                },
+                                                actionLabel = "Cài đặt",
+                                                onAction = onOpenTtsSettings
+                                            )
+                                        } else {
+                                            Text(
+                                                text = "Máy thiếu giọng đọc hệ thống tiếng Việt — Shanchi sẽ tự động dùng Cloud TTS ($cloudTtsVoice).",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = ShanchiColors.SkyBlueDeep
+                                            )
+                                        }
+                                    }
+
+                                    SettingSwitchRow(
+                                        title = "Tự động trả lời bằng giọng nói",
+                                        subtitle = if (ttsEnabled) {
+                                            "Trợ lý sẽ tự động đọc to phản hồi (tắt khi không cần thiết)"
+                                        } else {
+                                            "Đang tắt — trợ lý chỉ hiển thị văn bản (vẫn có thể bấm nút loa để nghe lại)"
+                                        },
+                                        checked = ttsEnabled,
+                                        switchColors = switchColors,
+                                        onCheckedChange = { enabled ->
+                                            ttsEnabled = enabled
+                                            ttsTestStatus = null
+                                            onToggleTtsEnabled(enabled)
+                                        }
+                                    )
+
+                                    if (ttsEnabled) {
+                                        Text(
+                                            text = "Chế độ giọng đọc phản hồi (TTS)",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = ShanchiColors.TextSecondary
+                                        )
+                                        TtsMode.entries.forEach { option ->
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                RadioButton(
+                                                    selected = ttsMode == option,
+                                                    colors = radioColors,
+                                                    onClick = {
+                                                        ttsMode = option
+                                                        hasUnsavedEdits = true
+                                                        ttsTestStatus = null
+                                                    }
+                                                )
+                                                Text(option.label, style = MaterialTheme.typography.bodySmall)
+                                            }
+                                        }
+
+                                        if (ttsMode != TtsMode.SYSTEM) {
+                                            Text(
+                                                text = "Giọng đọc Cloud AI",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = ShanchiColors.TextSecondary
+                                            )
+                                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                AssistantConfig.CLOUD_TTS_VOICES.forEach { voice ->
+                                                    FilterChip(
+                                                        selected = cloudTtsVoice == voice,
+                                                        onClick = {
+                                                            cloudTtsVoice = voice
+                                                            hasUnsavedEdits = true
+                                                            ttsTestStatus = null
+                                                        },
+                                                        label = { Text(voice, style = MaterialTheme.typography.labelSmall) },
+                                                        colors = FilterChipDefaults.filterChipColors(
+                                                            selectedContainerColor = ShanchiColors.SkyBlueMist,
+                                                            selectedLabelColor = ShanchiColors.SkyBlueDeep
+                                                        )
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            OutlinedButton(
+                                                enabled = !testingTts,
+                                                onClick = {
+                                                    if (testingTts) return@OutlinedButton
+                                                    testingTts = true
+                                                    ttsTestStatus = null
+                                                    val draftConfig = AssistantConfig(
+                                                        providerType = providerType,
+                                                        geminiApiKey = geminiApiKey,
+                                                        geminiModel = AssistantConfig.normalizeGeminiModel(geminiModel),
+                                                        openAiBaseUrl = openAiBaseUrl.ifBlank { "https://api.openai.com/v1" },
+                                                        openAiApiKey = openAiApiKey,
+                                                        openAiModel = openAiModel.ifBlank { "gpt-4o-mini" },
+                                                        speechLanguage = speechLanguage,
+                                                        sttMode = sttMode,
+                                                        ttsEnabled = true,
+                                                        ttsMode = ttsMode,
+                                                        cloudTtsVoice = cloudTtsVoice,
+                                                        preferLocalRouter = preferLocalRouter,
+                                                        wakeWordEnabled = wakeWordEnabled,
+                                                        wakeWordBackgroundEnabled = wakeWordBackgroundEnabled,
+                                                        wakeWordModelMode = wakeWordModelMode,
+                                                        wakeWordBeepEnabled = wakeWordBeepEnabled,
+                                                        commandSilenceTimeoutMs = AssistantConfig.clampSilenceTimeoutMs(commandSilenceTimeoutMs),
+                                                        commandMaxDurationMs = AssistantConfig.clampMaxDurationMs(commandMaxDurationMs),
+                                                        commandNoSpeechTimeoutMs = config.commandNoSpeechTimeoutMs,
+                                                        bubbleStyle = bubbleStyle
+                                                    )
+                                                    scope.launch {
+                                                        val res = onTestTts(draftConfig)
+                                                        ttsTestStatus = res.fold(
+                                                            onSuccess = { true to it },
+                                                            onFailure = { false to (it.message ?: "Không phát được giọng nói.") }
+                                                        )
+                                                        testingTts = false
+                                                    }
+                                                },
+                                                shape = RoundedCornerShape(50),
+                                                border = BorderStroke(1.dp, ShanchiColors.BorderSoft)
+                                            ) {
+                                                Text(if (testingTts) "Đang phát..." else "Nghe thử giọng nói")
+                                            }
+                                        }
+                                        ttsTestStatus?.let { (ok, msg) ->
+                                            Text(
+                                                text = msg,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = if (ok) ShanchiColors.SkyBlueDeep else ShanchiColors.ErrorSoft
+                                            )
+                                        }
+                                    }
+
+                                    Text(
+                                        text = "Ngôn ngữ giọng nói",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = ShanchiColors.TextSecondary
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            RadioButton(
+                                                selected = speechLanguage == "vi-VN",
+                                                colors = radioColors,
+                                                onClick = {
+                                                    speechLanguage = "vi-VN"
+                                                    hasUnsavedEdits = true
+                                                }
+                                            )
+                                            Text("Tiếng Việt", style = MaterialTheme.typography.bodyMedium)
+                                        }
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            RadioButton(
+                                                selected = speechLanguage == "en-US",
+                                                colors = radioColors,
+                                                onClick = {
+                                                    speechLanguage = "en-US"
+                                                    hasUnsavedEdits = true
+                                                }
+                                            )
+                                            Text("English", style = MaterialTheme.typography.bodyMedium)
+                                        }
+                                    }
+
+                                    HorizontalDivider(color = ShanchiColors.BorderSoft)
+
+                                    Text(
+                                        text = "Chế độ nhận diện giọng nói (STT)",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = ShanchiColors.TextSecondary
+                                    )
+                                    SttMode.entries.forEach { option ->
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            RadioButton(
+                                                selected = sttMode == option,
+                                                colors = radioColors,
+                                                onClick = {
+                                                    sttMode = option
+                                                    hasUnsavedEdits = true
+                                                }
+                                            )
+                                            Text(option.label, style = MaterialTheme.typography.bodySmall)
+                                        }
+                                    }
+
+                                    HorizontalDivider(color = ShanchiColors.BorderSoft)
+
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        Text(
+                                            text = "Tự gửi lệnh sau khi im lặng: ${
+                                                String.format(Locale.US, "%.1f", commandSilenceTimeoutMs / 1000f)
+                                            } giây",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = ShanchiColors.TextPrimary
+                                        )
+                                        Slider(
+                                            value = commandSilenceTimeoutMs.toFloat(),
+                                            onValueChange = { raw ->
+                                                commandSilenceTimeoutMs = ((raw / 500f).roundToInt() * 500L)
+                                                    .coerceIn(1_000L, 4_000L)
+                                                hasUnsavedEdits = true
+                                            },
+                                            valueRange = 1000f..4000f,
+                                            steps = 5,
+                                            colors = sliderColors
+                                        )
+                                    }
+
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        Text(
+                                            text = "Thời lượng ghi âm tối đa: ${commandMaxDurationMs / 1000} giây",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = ShanchiColors.TextPrimary
+                                        )
+                                        Slider(
+                                            value = commandMaxDurationMs.toFloat(),
+                                            onValueChange = { raw ->
+                                                commandMaxDurationMs = ((raw / 5000f).roundToInt() * 5000L)
+                                                    .coerceIn(5_000L, 30_000L)
+                                                hasUnsavedEdits = true
+                                            },
+                                            valueRange = 5000f..30000f,
+                                            steps = 4,
+                                            colors = sliderColors
+                                        )
+                                    }
+                                }
+                            }
+                            item {
+                                SettingsSaveButton(
+                                    isSaving = isSaving,
+                                    onClick = saveCurrentSettings
+                                )
+                            }
+                        }
+
+                        SettingsSection.AI_AND_API -> {
+                            item {
+                                SettingsSectionCard {
+                                    LlmProviderType.entries.forEach { option ->
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            RadioButton(
+                                                selected = providerType == option,
+                                                colors = radioColors,
+                                                onClick = {
+                                                    providerType = option
+                                                    hasUnsavedEdits = true
+                                                }
+                                            )
+                                            Text(option.label, style = MaterialTheme.typography.bodyMedium)
+                                        }
+                                    }
+
+                                    SettingSwitchRow(
+                                        title = "Ưu tiên Local Router (nhanh, offline)",
+                                        checked = preferLocalRouter,
+                                        switchColors = switchColors,
+                                        onCheckedChange = {
+                                            preferLocalRouter = it
+                                            hasUnsavedEdits = true
+                                        }
+                                    )
+
+                                    if (providerType == LlmProviderType.GEMINI) {
+                                        HorizontalDivider(color = ShanchiColors.BorderSoft)
+                                        OutlinedTextField(
+                                            value = geminiApiKey,
+                                            onValueChange = {
+                                                geminiApiKey = it
+                                                hasUnsavedEdits = true
+                                                testStatus = null
+                                            },
+                                            label = { Text("Gemini API Key") },
+                                            visualTransformation = PasswordVisualTransformation(),
+                                            singleLine = true,
+                                            shape = RoundedCornerShape(14.dp),
+                                            colors = fieldColors,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                        OutlinedTextField(
+                                            value = geminiModel,
+                                            onValueChange = {
+                                                geminiModel = it
+                                                hasUnsavedEdits = true
+                                                testStatus = null
+                                            },
+                                            label = { Text("Model") },
+                                            singleLine = true,
+                                            shape = RoundedCornerShape(14.dp),
+                                            colors = fieldColors,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            listOf("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.5-pro").forEach { preset ->
+                                                FilterChip(
+                                                    selected = geminiModel == preset,
+                                                    onClick = {
+                                                        geminiModel = preset
+                                                        hasUnsavedEdits = true
+                                                        testStatus = null
+                                                    },
+                                                    label = { Text(preset, style = MaterialTheme.typography.labelSmall) },
+                                                    colors = FilterChipDefaults.filterChipColors(
+                                                        selectedContainerColor = ShanchiColors.SkyBlueMist,
+                                                        selectedLabelColor = ShanchiColors.SkyBlueDeep
+                                                    )
+                                                )
+                                            }
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                if (testingApi) return@OutlinedButton
+                                                testingApi = true
+                                                testStatus = null
+                                                scope.launch {
+                                                    val res = GeminiHttpHelper.testConnection(geminiApiKey, geminiModel)
+                                                    testStatus = res.fold(
+                                                        onSuccess = { true to it },
+                                                        onFailure = { false to (it.message ?: "Lỗi kết nối.") }
+                                                    )
+                                                    testingApi = false
+                                                }
+                                            },
+                                            shape = RoundedCornerShape(50),
+                                            border = BorderStroke(1.dp, ShanchiColors.BorderSoft)
+                                        ) {
+                                            Text(if (testingApi) "Đang kiểm tra..." else "Kiểm tra kết nối Gemini")
+                                        }
+                                        testStatus?.let { (ok, msg) ->
+                                            Text(
+                                                text = msg,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = if (ok) ShanchiColors.SkyBlueDeep else ShanchiColors.ErrorSoft
+                                            )
+                                        }
+                                    } else if (providerType == LlmProviderType.OPENAI_COMPATIBLE) {
+                                        HorizontalDivider(color = ShanchiColors.BorderSoft)
+                                        OutlinedTextField(
+                                            value = openAiBaseUrl,
+                                            onValueChange = {
+                                                openAiBaseUrl = it
+                                                hasUnsavedEdits = true
+                                            },
+                                            label = { Text("Base URL") },
+                                            placeholder = { Text("https://api.openai.com/v1") },
+                                            singleLine = true,
+                                            shape = RoundedCornerShape(14.dp),
+                                            colors = fieldColors,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                        OutlinedTextField(
+                                            value = openAiApiKey,
+                                            onValueChange = {
+                                                openAiApiKey = it
+                                                hasUnsavedEdits = true
+                                            },
+                                            label = { Text("API Key") },
+                                            visualTransformation = PasswordVisualTransformation(),
+                                            singleLine = true,
+                                            shape = RoundedCornerShape(14.dp),
+                                            colors = fieldColors,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                        OutlinedTextField(
+                                            value = openAiModel,
+                                            onValueChange = {
+                                                openAiModel = it
+                                                hasUnsavedEdits = true
+                                            },
+                                            label = { Text("Model") },
+                                            singleLine = true,
+                                            shape = RoundedCornerShape(14.dp),
+                                            colors = fieldColors,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                }
+                            }
+                            item {
+                                SettingsSaveButton(
+                                    isSaving = isSaving,
+                                    onClick = saveCurrentSettings
+                                )
+                            }
+                        }
+
+                        SettingsSection.PERMISSIONS -> {
+                            item {
+                                PermissionsChecklistCard(
+                                    status = permissionStatus,
+                                    onRequestAudio = onRequestAudio,
+                                    onRequestNotifications = onRequestNotifications,
+                                    onOpenOverlay = onOpenOverlay,
+                                    onOpenAccessibility = onOpenAccessibility,
+                                    onOpenWriteSettings = onOpenWriteSettings,
+                                    onOpenAppDetails = onOpenAppDetails,
+                                    alwaysExpanded = true
+                                )
+                            }
                         }
                     }
-                    ttsTestStatus?.let { (ok, msg) ->
-                        Text(
-                            text = msg,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (ok) ShanchiColors.SkyBlueDeep else ShanchiColors.ErrorSoft
-                        )
-                    }
                 }
-
-                Text(
-                    text = "Ngôn ngữ giọng nói",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = ShanchiColors.TextSecondary
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(
-                            selected = speechLanguage == "vi-VN",
-                            colors = radioColors,
-                            onClick = {
-                                speechLanguage = "vi-VN"
-                                hasUnsavedEdits = true
-                            }
-                        )
-                        Text("Tiếng Việt", style = MaterialTheme.typography.bodyMedium)
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(
-                            selected = speechLanguage == "en-US",
-                            colors = radioColors,
-                            onClick = {
-                                speechLanguage = "en-US"
-                                hasUnsavedEdits = true
-                            }
-                        )
-                        Text("English", style = MaterialTheme.typography.bodyMedium)
-                    }
-                }
-
-                HorizontalDivider(color = ShanchiColors.BorderSoft)
-
-                Text(
-                    text = "Chế độ nhận diện giọng nói (STT)",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = ShanchiColors.TextSecondary
-                )
-                SttMode.entries.forEach { option ->
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        RadioButton(
-                            selected = sttMode == option,
-                            colors = radioColors,
-                            onClick = {
-                                sttMode = option
-                                hasUnsavedEdits = true
-                            }
-                        )
-                        Text(option.label, style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-
-                HorizontalDivider(color = ShanchiColors.BorderSoft)
-
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        text = "Tự gửi lệnh sau khi im lặng: ${
-                            String.format(Locale.US, "%.1f", commandSilenceTimeoutMs / 1000f)
-                        } giây",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = ShanchiColors.TextPrimary
-                    )
-                    Slider(
-                        value = commandSilenceTimeoutMs.toFloat(),
-                        onValueChange = { raw ->
-                            commandSilenceTimeoutMs = ((raw / 500f).roundToInt() * 500L)
-                                .coerceIn(1_000L, 4_000L)
-                            hasUnsavedEdits = true
-                        },
-                        valueRange = 1000f..4000f,
-                        steps = 5,
-                        colors = sliderColors
-                    )
-                }
-
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        text = "Thời lượng ghi âm tối đa: ${commandMaxDurationMs / 1000} giây",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = ShanchiColors.TextPrimary
-                    )
-                    Slider(
-                        value = commandMaxDurationMs.toFloat(),
-                        onValueChange = { raw ->
-                            commandMaxDurationMs = ((raw / 5000f).roundToInt() * 5000L)
-                                .coerceIn(5_000L, 30_000L)
-                            hasUnsavedEdits = true
-                        },
-                        valueRange = 5000f..30000f,
-                        steps = 4,
-                        colors = sliderColors
-                    )
-                }
-            }
-        }
-
-        // Group 3: AI Brain & API
-        item {
-            ExpandableSettingsGroup(
-                title = "Bộ não AI & API",
-                summary = aiSummary,
-                initiallyExpanded = false
-            ) {
-                LlmProviderType.entries.forEach { option ->
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        RadioButton(
-                            selected = providerType == option,
-                            colors = radioColors,
-                            onClick = {
-                                providerType = option
-                                hasUnsavedEdits = true
-                            }
-                        )
-                        Text(option.label, style = MaterialTheme.typography.bodyMedium)
-                    }
-                }
-
-                SettingSwitchRow(
-                    title = "Ưu tiên Local Router (nhanh, offline)",
-                    checked = preferLocalRouter,
-                    switchColors = switchColors,
-                    onCheckedChange = {
-                        preferLocalRouter = it
-                        hasUnsavedEdits = true
-                    }
-                )
-
-                if (providerType == LlmProviderType.GEMINI) {
-                    HorizontalDivider(color = ShanchiColors.BorderSoft)
-                    OutlinedTextField(
-                        value = geminiApiKey,
-                        onValueChange = {
-                            geminiApiKey = it
-                            hasUnsavedEdits = true
-                            testStatus = null
-                        },
-                        label = { Text("Gemini API Key") },
-                        visualTransformation = PasswordVisualTransformation(),
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        colors = fieldColors,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = geminiModel,
-                        onValueChange = {
-                            geminiModel = it
-                            hasUnsavedEdits = true
-                            testStatus = null
-                        },
-                        label = { Text("Model") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        colors = fieldColors,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.5-pro").forEach { preset ->
-                            FilterChip(
-                                selected = geminiModel == preset,
-                                onClick = {
-                                    geminiModel = preset
-                                    hasUnsavedEdits = true
-                                    testStatus = null
-                                },
-                                label = { Text(preset, style = MaterialTheme.typography.labelSmall) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = ShanchiColors.SkyBlueMist,
-                                    selectedLabelColor = ShanchiColors.SkyBlueDeep
-                                )
-                            )
-                        }
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            if (testingApi) return@OutlinedButton
-                            testingApi = true
-                            testStatus = null
-                            scope.launch {
-                                val res = GeminiHttpHelper.testConnection(geminiApiKey, geminiModel)
-                                testStatus = res.fold(
-                                    onSuccess = { true to it },
-                                    onFailure = { false to (it.message ?: "Lỗi kết nối.") }
-                                )
-                                testingApi = false
-                            }
-                        },
-                        shape = RoundedCornerShape(50),
-                        border = BorderStroke(1.dp, ShanchiColors.BorderSoft)
-                    ) {
-                        Text(if (testingApi) "Đang kiểm tra..." else "Kiểm tra kết nối Gemini")
-                    }
-                    testStatus?.let { (ok, msg) ->
-                        Text(
-                            text = msg,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (ok) ShanchiColors.SkyBlueDeep else ShanchiColors.ErrorSoft
-                        )
-                    }
-                } else if (providerType == LlmProviderType.OPENAI_COMPATIBLE) {
-                    HorizontalDivider(color = ShanchiColors.BorderSoft)
-                    OutlinedTextField(
-                        value = openAiBaseUrl,
-                        onValueChange = {
-                            openAiBaseUrl = it
-                            hasUnsavedEdits = true
-                        },
-                        label = { Text("Base URL") },
-                        placeholder = { Text("https://api.openai.com/v1") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        colors = fieldColors,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = openAiApiKey,
-                        onValueChange = {
-                            openAiApiKey = it
-                            hasUnsavedEdits = true
-                        },
-                        label = { Text("API Key") },
-                        visualTransformation = PasswordVisualTransformation(),
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        colors = fieldColors,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = openAiModel,
-                        onValueChange = {
-                            openAiModel = it
-                            hasUnsavedEdits = true
-                        },
-                        label = { Text("Model") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        colors = fieldColors,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            }
-        }
-
-        // Group 4: System Permissions
-        item {
-            PermissionsChecklistCard(
-                status = permissionStatus,
-                onRequestAudio = onRequestAudio,
-                onRequestNotifications = onRequestNotifications,
-                onOpenOverlay = onOpenOverlay,
-                onOpenAccessibility = onOpenAccessibility,
-                onOpenWriteSettings = onOpenWriteSettings,
-                onOpenAppDetails = onOpenAppDetails
-            )
-        }
-
-        // Save button
-        item {
-            Button(
-                enabled = !isSaving,
-                onClick = {
-                    if (isSaving) return@Button
-                    isSaving = true
-                    val nextConfig = AssistantConfig(
-                        providerType = providerType,
-                        geminiApiKey = geminiApiKey,
-                        geminiModel = AssistantConfig.normalizeGeminiModel(geminiModel),
-                        openAiBaseUrl = openAiBaseUrl.ifBlank { "https://api.openai.com/v1" },
-                        openAiApiKey = openAiApiKey,
-                        openAiModel = openAiModel.ifBlank { "gpt-4o-mini" },
-                        speechLanguage = speechLanguage,
-                        sttMode = sttMode,
-                        ttsEnabled = ttsEnabled,
-                        ttsMode = ttsMode,
-                        cloudTtsVoice = cloudTtsVoice,
-                        preferLocalRouter = preferLocalRouter,
-                        wakeWordEnabled = wakeWordEnabled,
-                        wakeWordBackgroundEnabled = wakeWordBackgroundEnabled,
-                        wakeWordModelMode = wakeWordModelMode,
-                        wakeWordBeepEnabled = wakeWordBeepEnabled,
-                        commandSilenceTimeoutMs = AssistantConfig.clampSilenceTimeoutMs(commandSilenceTimeoutMs),
-                        commandMaxDurationMs = AssistantConfig.clampMaxDurationMs(commandMaxDurationMs),
-                        commandNoSpeechTimeoutMs = config.commandNoSpeechTimeoutMs
-                    )
-                    scope.launch {
-                        val result = onSave(nextConfig)
-                        isSaving = false
-                        result.fold(
-                            onSuccess = { msg ->
-                                hasUnsavedEdits = false
-                                saveDialogResult = true to msg
-                            },
-                            onFailure = { err ->
-                                saveDialogResult = false to (err.message?.takeIf { it.isNotBlank() }
-                                    ?: "Không thể lưu cài đặt. Vui lòng thử lại.")
-                            }
-                        )
-                    }
-                },
-                shape = RoundedCornerShape(50),
-                colors = ButtonDefaults.buttonColors(containerColor = ShanchiColors.SkyBlue),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-            ) {
-                Text(if (isSaving) "Đang lưu..." else "Lưu cài đặt")
             }
         }
     }
@@ -957,66 +1101,148 @@ private fun WakeWordStatusSection(
 }
 
 @Composable
-private fun ExpandableSettingsGroup(
+private fun SettingsCategoryCard(
+    icon: ImageVector,
     title: String,
     summary: String,
-    initiallyExpanded: Boolean,
     hasAttention: Boolean = false,
-    content: @Composable () -> Unit
+    onClick: () -> Unit
 ) {
-    var expanded by remember { mutableStateOf(initiallyExpanded) }
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = ShanchiColors.Surface,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (hasAttention) Color(0xFFFDE68A) else ShanchiColors.BorderSoft
+        ),
+        onClick = onClick
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 15.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(CircleShape)
+                    .background(if (hasAttention) ShanchiColors.WarningBg else ShanchiColors.SkyBlueMist)
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = if (hasAttention) ShanchiColors.WarningText else ShanchiColors.SkyBlueDeep,
+                    modifier = Modifier.size(21.dp)
+                )
+            }
 
-    LaunchedEffect(hasAttention) {
-        if (hasAttention) {
-            expanded = true
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = ShanchiColors.TextPrimary
+                )
+                Text(
+                    text = summary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (hasAttention) ShanchiColors.WarningText else ShanchiColors.TextSecondary
+                )
+            }
+
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = "Mở $title",
+                tint = ShanchiColors.TextSecondary,
+                modifier = Modifier.size(22.dp)
+            )
         }
     }
+}
 
+@Composable
+private fun SettingsSubpageHeader(
+    title: String,
+    hasUnsavedEdits: Boolean,
+    onBack: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        IconButton(onClick = onBack) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = "Quay lại cài đặt",
+                tint = ShanchiColors.TextPrimary
+            )
+        }
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            color = ShanchiColors.TextPrimary,
+            modifier = Modifier.weight(1f)
+        )
+        if (hasUnsavedEdits) {
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = ShanchiColors.WarningBg,
+                border = BorderStroke(1.dp, Color(0xFFFDE68A))
+            ) {
+                Text(
+                    text = "Chưa lưu",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = ShanchiColors.WarningText,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsSectionCard(
+    content: @Composable () -> Unit
+) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
         color = ShanchiColors.Surface,
         border = BorderStroke(1.dp, ShanchiColors.BorderSoft)
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { expanded = !expanded },
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = ShanchiColors.TextPrimary
-                    )
-                    if (!expanded) {
-                        Text(
-                            text = summary,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (hasAttention) ShanchiColors.WarningText else ShanchiColors.TextSecondary
-                        )
-                    }
-                }
-                Icon(
-                    imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                    contentDescription = null,
-                    tint = ShanchiColors.TextSecondary,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-
-            AnimatedVisibility(visible = expanded) {
-                Column(
-                    modifier = Modifier.padding(top = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    content()
-                }
-            }
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            content()
         }
+    }
+}
+
+@Composable
+private fun SettingsSaveButton(
+    isSaving: Boolean,
+    onClick: () -> Unit
+) {
+    Button(
+        enabled = !isSaving,
+        onClick = onClick,
+        shape = RoundedCornerShape(50),
+        colors = ButtonDefaults.buttonColors(containerColor = ShanchiColors.SkyBlue),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(48.dp)
+    ) {
+        Text(if (isSaving) "Đang lưu..." else "Lưu cài đặt")
     }
 }
 
@@ -1212,6 +1438,142 @@ private fun WakeWordModelRow(
                     style = MaterialTheme.typography.bodySmall,
                     color = ShanchiColors.ErrorSoft
                 )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BubbleStylePreviewCard(
+    selectedStyle: BubbleStyle,
+    onSelectStyle: (BubbleStyle) -> Unit
+) {
+    var previewMode by remember { mutableStateOf(BubbleMode.IDLE) }
+    var activeBubbleView by remember { mutableStateOf<AssistantBubbleController?>(null) }
+
+    LaunchedEffect(previewMode, activeBubbleView) {
+        val controller = activeBubbleView ?: return@LaunchedEffect
+        controller.setBubbleMode(previewMode)
+        if (previewMode == BubbleMode.LISTENING) {
+            var tick = 0f
+            while (true) {
+                tick += 0.16f
+                val level = 0.25f + 0.55f * kotlin.math.abs(kotlin.math.sin(tick))
+                controller.setAudioLevel(level)
+                kotlinx.coroutines.delay(50L)
+            }
+        } else {
+            controller.setAudioLevel(0f)
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = ShanchiColors.SkyBlueMist.copy(alpha = 0.5f),
+        border = BorderStroke(1.dp, ShanchiColors.BorderSoft),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = Color.White,
+                    border = BorderStroke(1.dp, ShanchiColors.BorderSoft),
+                    modifier = Modifier.size(84.dp)
+                ) {
+                    if (selectedStyle == BubbleStyle.CORGI) {
+                        AndroidView(
+                            factory = { ctx ->
+                                CorgiBubbleView(ctx).apply {
+                                    setBubbleMode(previewMode)
+                                    setOnClickListener { triggerHappyReaction() }
+                                    activeBubbleView = this
+                                }
+                            },
+                            update = { view ->
+                                activeBubbleView = view
+                                view.setBubbleMode(previewMode)
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        AndroidView(
+                            factory = { ctx ->
+                                GeminiSiriBubbleView(ctx).apply {
+                                    setBubbleMode(previewMode)
+                                    activeBubbleView = this
+                                }
+                            },
+                            update = { view ->
+                                activeBubbleView = view
+                                view.setBubbleMode(previewMode)
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Kiểu bong bóng",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = ShanchiColors.TextPrimary
+                    )
+                    Text(
+                        text = if (selectedStyle == BubbleStyle.CORGI) {
+                            "Chạm vào Corgi để xem biểu cảm vui nhộn"
+                        } else {
+                            "Quả cầu ánh sáng đa sắc"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ShanchiColors.TextSecondary
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        BubbleStyle.entries.forEach { style ->
+                            FilterChip(
+                                selected = selectedStyle == style,
+                                onClick = { onSelectStyle(style) },
+                                label = {
+                                    Text(style.label, style = MaterialTheme.typography.labelSmall)
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = ShanchiColors.SkyBlue,
+                                    selectedLabelColor = Color.White
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(
+                    BubbleMode.IDLE to "Thư giãn",
+                    BubbleMode.LISTENING to "Đang nghe",
+                    BubbleMode.THINKING to "Đang nghĩ",
+                    BubbleMode.SPEAKING to "Đang nói"
+                ).forEach { (mode, label) ->
+                    FilterChip(
+                        selected = previewMode == mode,
+                        onClick = { previewMode = mode },
+                        label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = ShanchiColors.SkyBlueMist,
+                            selectedLabelColor = ShanchiColors.SkyBlueDeep
+                        )
+                    )
+                }
             }
         }
     }

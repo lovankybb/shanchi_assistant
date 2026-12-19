@@ -38,6 +38,11 @@ enum class WakeWordModelMode(val label: String) {
     BILINGUAL("Song ngữ Việt + Anh (~72 MB)")
 }
 
+enum class BubbleStyle(val label: String) {
+    CORGI("Corgi sống động"),
+    SIRI_ORB("Quả cầu ánh sáng")
+}
+
 data class ToolCall(
     val toolName: String,
     val args: JsonObject,
@@ -99,7 +104,8 @@ data class AssistantConfig(
     val wakeWordBeepEnabled: Boolean = true,
     val commandSilenceTimeoutMs: Long = DEFAULT_COMMAND_SILENCE_MS,
     val commandMaxDurationMs: Long = DEFAULT_COMMAND_MAX_DURATION_MS,
-    val commandNoSpeechTimeoutMs: Long = DEFAULT_COMMAND_NO_SPEECH_MS
+    val commandNoSpeechTimeoutMs: Long = DEFAULT_COMMAND_NO_SPEECH_MS,
+    val bubbleStyle: BubbleStyle = BubbleStyle.CORGI
 ) {
     companion object {
         const val DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"

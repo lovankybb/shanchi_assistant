@@ -43,10 +43,13 @@ fun PermissionsChecklistCard(
     onOpenAccessibility: () -> Unit,
     onOpenWriteSettings: () -> Unit,
     onOpenAppDetails: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    alwaysExpanded: Boolean = false
 ) {
     val allCoreGranted = status.recordAudio && status.overlay && status.accessibility && status.notifications
-    var expanded by remember(allCoreGranted) { mutableStateOf(!allCoreGranted) }
+    var expanded by remember(allCoreGranted, alwaysExpanded) {
+        mutableStateOf(alwaysExpanded || !allCoreGranted)
+    }
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -58,7 +61,9 @@ fun PermissionsChecklistCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { expanded = !expanded },
+                    .let { base ->
+                        if (alwaysExpanded) base else base.clickable { expanded = !expanded }
+                    },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -76,12 +81,14 @@ fun PermissionsChecklistCard(
                         color = ShanchiColors.TextPrimary
                     )
                 }
-                Icon(
-                    imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                    contentDescription = null,
-                    tint = ShanchiColors.TextSecondary,
-                    modifier = Modifier.size(20.dp)
-                )
+                if (!alwaysExpanded) {
+                    Icon(
+                        imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = null,
+                        tint = ShanchiColors.TextSecondary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
 
             AnimatedVisibility(visible = expanded) {

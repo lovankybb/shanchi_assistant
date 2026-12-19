@@ -50,6 +50,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.shanchi.assistant.ShanchiApp
 import com.shanchi.assistant.core.model.AssistantConfig
+import com.shanchi.assistant.core.model.BubbleStyle
 import com.shanchi.assistant.core.model.LlmProviderType
 import com.shanchi.assistant.core.model.SttMode
 import com.shanchi.assistant.core.model.WakeWordModelMode
@@ -98,6 +99,7 @@ class MainActivity : ComponentActivity() {
                 val systemTtsVietnameseReady by container.ttsEngine.systemVietnameseAvailable.collectAsState()
 
                 var selectedTab by remember { mutableIntStateOf(0) }
+                var settingsResetToken by remember { mutableIntStateOf(0) }
                 var permissionStatus by remember { mutableStateOf(PermissionHelper.checkStatus(context)) }
                 var speechServiceInfo by remember { mutableStateOf(SpeechServiceDiagnostics.inspect(context)) }
 
@@ -230,7 +232,13 @@ class MainActivity : ComponentActivity() {
                                 )
                                 NavigationBarItem(
                                     selected = selectedTab == 1,
-                                    onClick = { selectedTab = 1 },
+                                    onClick = {
+                                        if (selectedTab == 1) {
+                                            settingsResetToken += 1
+                                        } else {
+                                            selectedTab = 1
+                                        }
+                                    },
                                     colors = navColors,
                                     icon = { Icon(Icons.Outlined.Tune, contentDescription = "Cài đặt") },
                                     label = { Text("Cài đặt") }
@@ -276,6 +284,7 @@ class MainActivity : ComponentActivity() {
                                 ttsVietnameseReady = ttsVietnameseReady,
                                 systemTtsVietnameseReady = systemTtsVietnameseReady,
                                 speechServiceInfo = speechServiceInfo,
+                                resetToRootKey = settingsResetToken,
                                 onToggleOverlay = { enable ->
                                     if (enable) {
                                         if (!Settings.canDrawOverlays(context)) {
@@ -285,6 +294,13 @@ class MainActivity : ComponentActivity() {
                                         }
                                     } else {
                                         FloatingOverlayService.stop(context)
+                                    }
+                                },
+                                onSelectBubbleStyle = { style ->
+                                    scope.launch {
+                                        container.settingsRepository.updateConfig {
+                                            it.copy(bubbleStyle = style)
+                                        }
                                     }
                                 },
                                 onToggleWakeWord = { enable ->

@@ -19,16 +19,7 @@ import kotlin.math.sin
  * Siri-inspired iridescent floating orb with slow, continuously shifting
  * multi-color gradients, soft glowing aura, and state-reactive motion.
  */
-class GeminiSiriBubbleView(context: Context) : View(context) {
-
-    enum class BubbleMode {
-        IDLE,
-        LISTENING,
-        THINKING,
-        AWAITING_CONFIRMATION,
-        SPEAKING,
-        ERROR
-    }
+class GeminiSiriBubbleView(context: Context) : View(context), AssistantBubbleController {
 
     private var mode: BubbleMode = BubbleMode.IDLE
     private var audioLevel: Float = 0f
@@ -52,7 +43,7 @@ class GeminiSiriBubbleView(context: Context) : View(context) {
     private var animator: ValueAnimator? = null
     private var currentCycleMs: Long = CYCLE_IDLE_MS
 
-    fun setBubbleMode(nextMode: BubbleMode) {
+    override fun setBubbleMode(nextMode: BubbleMode) {
         if (mode == nextMode) return
         mode = nextMode
         currentPalette = when (nextMode) {
@@ -77,7 +68,7 @@ class GeminiSiriBubbleView(context: Context) : View(context) {
         invalidate()
     }
 
-    fun setAudioLevel(level: Float) {
+    override fun setAudioLevel(level: Float) {
         val clamped = level.coerceIn(0f, 1f)
         if (kotlin.math.abs(clamped - audioLevel) < 0.02f) return
         audioLevel = clamped
@@ -86,7 +77,7 @@ class GeminiSiriBubbleView(context: Context) : View(context) {
         }
     }
 
-    fun startAnimation() {
+    override fun startAnimation() {
         if (animator?.isRunning == true) return
         animator = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = currentCycleMs
@@ -101,7 +92,7 @@ class GeminiSiriBubbleView(context: Context) : View(context) {
         }
     }
 
-    fun stopAnimation() {
+    override fun stopAnimation() {
         animator?.cancel()
         animator = null
     }
