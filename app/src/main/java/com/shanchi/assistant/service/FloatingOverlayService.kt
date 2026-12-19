@@ -14,6 +14,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
@@ -25,7 +26,9 @@ import android.view.GestureDetector
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.WindowInsets
 import android.view.WindowManager
+import android.view.animation.OvershootInterpolator
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -35,15 +38,12 @@ import com.shanchi.assistant.R
 import com.shanchi.assistant.ShanchiApp
 import com.shanchi.assistant.core.model.AssistantState
 import com.shanchi.assistant.core.model.BubbleStyle
-import com.shanchi.assistant.execution.BackgroundActivityLauncher
 import com.shanchi.assistant.ui.MainActivity
 import com.shanchi.assistant.voice.wakeword.WakeWordController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -51,7 +51,6 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.lang.ref.WeakReference
-import kotlin.math.abs
 
 class FloatingOverlayService : Service() {
 
@@ -70,10 +69,17 @@ class FloatingOverlayService : Service() {
     private var cancelBtn: Button? = null
     private var layoutParams: WindowManager.LayoutParams? = null
     private var pulseAnimator: ObjectAnimator? = null
-    private var inactivityFadeJob: Job? = null
+    private var isOverlayVisible: Boolean = false
 
     @Volatile
     private var latestAssistantState: AssistantState = AssistantState.Idle
+
+    @Volatile
+    private var latestWakeState: WakeWordController.WakeWordState =
+        WakeWordController.WakeWordState.Disabled
+
+    @Volatile
+    private var isAppInForeground: Boolean = false
 
     override fun onCreate() {
         super.onCreate()
@@ -116,14 +122,23 @@ class FloatingOverlayService : Service() {
         }
         (application as ShanchiApp).container.wakeWordController.setOverlayServiceActive(false)
         stopBubblePulse()
-        inactivityFadeJob?.cancel()
-        inactivityFadeJob = null
+        rootView?.animate()?.cancel()
         bubbleView?.animate()?.cancel()
         bubbleController?.stopAnimation()
         serviceScope.cancel()
+        updateBackdropHighlight(false)
         rootView?.let { runCatching { windowManager.removeView(it) } }
         rootView = null
+        layoutParams = null
         super.onDestroy()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val container = rootView ?: return
+        val params = layoutParams ?: return
+        params.y = computeBottomOffsetPx()
+        runCatching { windowManager.updateViewLayout(container, params) }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -187,8 +202,10 @@ class FloatingOverlayService : Service() {
         val orchestrator = (application as ShanchiApp).container.orchestrator
 
         val container = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            visibility = View.GONE
+            alpha = 0f
         }
 
         val cardBg = GradientDrawable().apply {
@@ -203,6 +220,12 @@ class FloatingOverlayService : Service() {
             elevation = dp(6).toFloat()
             setPadding(dp(14), dp(10), dp(14), dp(10))
             visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(10)
+            }
         }
 
         val tv = TextView(this).apply {
@@ -252,12 +275,13 @@ class FloatingOverlayService : Service() {
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
-            gravity = Gravity.TOP or Gravity.END
-            x = dp(16)
-            y = dp(220)
+            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            x = 0
+            y = computeBottomOffsetPx()
         }
 
         windowManager.addView(container, params)
@@ -269,8 +293,27 @@ class FloatingOverlayService : Service() {
         confirmBtn = confirm
         cancelBtn = cancel
         layoutParams = params
-        attachBubbleTouchListener(bubble, container, params)
-        wakeBubbleVisibility(scheduleFade = true)
+        attachBubbleTouchListener(bubble)
+    }
+
+    private fun computeBottomOffsetPx(): Int {
+        val bottomInset = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            windowManager.currentWindowMetrics.windowInsets
+                .getInsetsIgnoringVisibility(
+                    WindowInsets.Type.navigationBars() or WindowInsets.Type.displayCutout()
+                )
+                .bottom
+        } else {
+            @SuppressLint("DiscouragedApi")
+            val resId = resources.getIdentifier("navigation_bar_height", "dimen", "android")
+            if (resId > 0) resources.getDimensionPixelSize(resId) else 0
+        }
+        val extraMargin = if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) {
+            dp(16)
+        } else {
+            dp(28)
+        }
+        return bottomInset + extraMargin
     }
 
     private fun createBubbleView(style: BubbleStyle): View {
@@ -281,26 +324,14 @@ class FloatingOverlayService : Service() {
             GeminiSiriBubbleView(this)
         }
         view.layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp)).apply {
-            marginStart = dp(6)
+            marginStart = 0
         }
         (view as? AssistantBubbleController)?.setBubbleMode(latestBubbleMode)
         return view
     }
 
     @SuppressLint("ClickableViewAccessibility")
-    private fun attachBubbleTouchListener(
-        bubble: View,
-        container: LinearLayout,
-        params: WindowManager.LayoutParams
-    ) {
-        var initialX = 0
-        var initialY = 0
-        var initialTouchX = 0f
-        var initialTouchY = 0f
-        var lastTouchX = 0f
-        var lastTouchY = 0f
-        var moved = false
-
+    private fun attachBubbleTouchListener(bubble: View) {
         val gestureDetector = GestureDetector(
             this,
             object : GestureDetector.SimpleOnGestureListener() {
@@ -312,7 +343,7 @@ class FloatingOverlayService : Service() {
                 }
 
                 override fun onDoubleTap(e: MotionEvent): Boolean {
-                    openShanchiApp()
+                    dismissConversationAndBubble()
                     return true
                 }
             }
@@ -321,47 +352,13 @@ class FloatingOverlayService : Service() {
         bubble.setOnTouchListener { _, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    initialX = params.x
-                    initialY = params.y
-                    initialTouchX = event.rawX
-                    initialTouchY = event.rawY
-                    lastTouchX = event.rawX
-                    lastTouchY = event.rawY
-                    moved = false
                     bubbleController?.onPressChanged(true)
-                    wakeBubbleVisibility(scheduleFade = latestAssistantState is AssistantState.Idle)
                     gestureDetector.onTouchEvent(event)
-                    true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    val dx = (initialTouchX - event.rawX).toInt()
-                    val dy = (event.rawY - initialTouchY).toInt()
-                    val stepDx = event.rawX - lastTouchX
-                    val stepDy = event.rawY - lastTouchY
-                    lastTouchX = event.rawX
-                    lastTouchY = event.rawY
-                    if (!moved && (abs(dx) > dp(6) || abs(dy) > dp(6))) {
-                        moved = true
-                        val cancelEvent = MotionEvent.obtain(event).apply {
-                            action = MotionEvent.ACTION_CANCEL
-                        }
-                        gestureDetector.onTouchEvent(cancelEvent)
-                        cancelEvent.recycle()
-                    }
-                    if (moved) {
-                        params.x = (initialX + dx).coerceAtLeast(0)
-                        params.y = (initialY + dy).coerceAtLeast(dp(40))
-                        bubbleController?.onDragDelta(stepDx, stepDy)
-                        runCatching { windowManager.updateViewLayout(container, params) }
-                    }
                     true
                 }
                 MotionEvent.ACTION_UP -> {
                     bubbleController?.onPressChanged(false)
-                    wakeBubbleVisibility(scheduleFade = latestAssistantState is AssistantState.Idle)
-                    if (!moved) {
-                        gestureDetector.onTouchEvent(event)
-                    }
+                    gestureDetector.onTouchEvent(event)
                     true
                 }
                 MotionEvent.ACTION_CANCEL -> {
@@ -395,7 +392,6 @@ class FloatingOverlayService : Service() {
         ) {
             currentBubbleStyle = style
             existing.setMascotStyle(style)
-            wakeBubbleVisibility(scheduleFade = latestAssistantState is AssistantState.Idle)
             return
         }
         currentBubbleStyle = style
@@ -412,50 +408,67 @@ class FloatingOverlayService : Service() {
         val nextBubble = createBubbleView(style)
         container.addView(nextBubble)
         bubbleView = nextBubble
-        attachBubbleTouchListener(nextBubble, container, params)
+        attachBubbleTouchListener(nextBubble)
+        if (!isOverlayVisible) {
+            (nextBubble as? AssistantBubbleController)?.stopAnimation()
+        }
         runCatching { windowManager.updateViewLayout(container, params) }
-        wakeBubbleVisibility(scheduleFade = latestAssistantState is AssistantState.Idle)
     }
 
-    private fun openShanchiApp() {
-        val intent = Intent(this, MainActivity::class.java).apply {
-            addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK or
-                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
-            )
+    private fun dismissConversationAndBubble() {
+        val container = (application as ShanchiApp).container
+        container.wakeWordController.cancelPendingWake()
+        container.orchestrator.cancelActive()
+        latestAssistantState = AssistantState.Idle
+        if (latestWakeState is WakeWordController.WakeWordState.WakeTriggered) {
+            latestWakeState = WakeWordController.WakeWordState.PausedForAssistant
         }
-        BackgroundActivityLauncher.launch(
-            context = this,
-            intent = intent,
-            actionLabel = "mở ứng dụng Shanchi"
-        )
+        statusCard?.visibility = View.GONE
+        actionRow?.visibility = View.GONE
+        syncOverlayVisibility()
     }
 
-    private fun wakeBubbleVisibility(scheduleFade: Boolean) {
-        inactivityFadeJob?.cancel()
-        inactivityFadeJob = null
-        val bubble = bubbleView ?: return
-        bubble.animate().cancel()
-        if (bubble.alpha < 1f) {
-            bubble.animate()
+    private fun syncOverlayVisibility() {
+        val container = rootView ?: return
+        val shouldShow = !isAppInForeground &&
+            ((latestAssistantState !is AssistantState.Idle) ||
+                (latestWakeState is WakeWordController.WakeWordState.WakeTriggered))
+        if (shouldShow == isOverlayVisible) return
+        isOverlayVisible = shouldShow
+
+        container.animate().cancel()
+        if (shouldShow) {
+            updateBackdropHighlight(true)
+            container.visibility = View.VISIBLE
+            container.alpha = 0f
+            container.scaleX = 0.78f
+            container.scaleY = 0.78f
+            bubbleController?.startAnimation()
+            if (latestWakeState is WakeWordController.WakeWordState.WakeTriggered) {
+                bubbleController?.triggerHappyReaction()
+            }
+            container.animate()
                 .alpha(1f)
-                .setDuration(FADE_IN_DURATION_MS)
+                .scaleX(1f)
+                .scaleY(1f)
+                .setDuration(SHOW_DURATION_MS)
+                .setInterpolator(OvershootInterpolator(1.25f))
                 .start()
-        }
-        if (scheduleFade) {
-            val fadeAlpha = if (currentBubbleStyle != BubbleStyle.SIRI_ORB) {
-                MASCOT_IDLE_FADE_ALPHA
-            } else {
-                IDLE_FADE_ALPHA
-            }
-            inactivityFadeJob = serviceScope.launch {
-                delay(INACTIVITY_FADE_DELAY_MS)
-                bubbleView?.animate()
-                    ?.alpha(fadeAlpha)
-                    ?.setDuration(FADE_OUT_DURATION_MS)
-                    ?.start()
-            }
+        } else {
+            stopBubblePulse()
+            updateBackdropHighlight(false)
+            container.animate()
+                .alpha(0f)
+                .scaleX(0.84f)
+                .scaleY(0.84f)
+                .setDuration(HIDE_DURATION_MS)
+                .withEndAction {
+                    if (!isOverlayVisible) {
+                        container.visibility = View.GONE
+                        bubbleController?.stopAnimation()
+                    }
+                }
+                .start()
         }
     }
 
@@ -475,24 +488,20 @@ class FloatingOverlayService : Service() {
                         updateBubbleMode(BubbleMode.IDLE)
                         statusCard?.visibility = View.GONE
                         actionRow?.visibility = View.GONE
-                        wakeBubbleVisibility(scheduleFade = true)
                     }
                     is AssistantState.Listening -> {
-                        wakeBubbleVisibility(scheduleFade = false)
                         startBubblePulseIfNeeded()
                         updateBubbleMode(BubbleMode.LISTENING)
                         statusCard?.visibility = View.GONE
                         actionRow?.visibility = View.GONE
                     }
                     is AssistantState.Thinking -> {
-                        wakeBubbleVisibility(scheduleFade = false)
                         stopBubblePulse()
                         updateBubbleMode(BubbleMode.THINKING)
                         statusCard?.visibility = View.GONE
                         actionRow?.visibility = View.GONE
                     }
                     is AssistantState.AwaitingConfirmation -> {
-                        wakeBubbleVisibility(scheduleFade = false)
                         stopBubblePulse()
                         updateBubbleMode(BubbleMode.AWAITING_CONFIRMATION)
                         statusCard?.visibility = View.VISIBLE
@@ -500,29 +509,57 @@ class FloatingOverlayService : Service() {
                         statusText?.text = state.confirmation.prompt
                     }
                     is AssistantState.Executing -> {
-                        wakeBubbleVisibility(scheduleFade = false)
                         stopBubblePulse()
                         updateBubbleMode(BubbleMode.THINKING)
                         statusCard?.visibility = View.GONE
                         actionRow?.visibility = View.GONE
                     }
                     is AssistantState.Speaking -> {
-                        wakeBubbleVisibility(scheduleFade = false)
                         startBubblePulseIfNeeded()
                         updateBubbleMode(BubbleMode.SPEAKING)
                         statusCard?.visibility = View.GONE
                         actionRow?.visibility = View.GONE
                     }
                     is AssistantState.Error -> {
-                        wakeBubbleVisibility(scheduleFade = false)
                         stopBubblePulse()
                         updateBubbleMode(BubbleMode.ERROR)
                         statusCard?.visibility = View.GONE
                         actionRow?.visibility = View.GONE
                     }
                 }
+                syncOverlayVisibility()
             }
         }
+    }
+
+    private fun updateBackdropHighlight(active: Boolean) {
+        val container = rootView ?: return
+        val params = layoutParams ?: return
+        if (active) {
+            params.flags = (params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()) or
+                WindowManager.LayoutParams.FLAG_DIM_BEHIND
+            params.dimAmount = ACTIVE_DIM_AMOUNT
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val blurEnabled = runCatching { windowManager.isCrossWindowBlurEnabled }
+                    .getOrDefault(false)
+                if (blurEnabled) {
+                    params.flags = params.flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+                    params.blurBehindRadius = dp(10)
+                } else {
+                    params.flags = params.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND.inv()
+                    params.blurBehindRadius = 0
+                }
+            }
+        } else {
+            params.flags = (params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) and
+                WindowManager.LayoutParams.FLAG_DIM_BEHIND.inv()
+            params.dimAmount = 0f
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                params.flags = params.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND.inv()
+                params.blurBehindRadius = 0
+            }
+        }
+        runCatching { windowManager.updateViewLayout(container, params) }
     }
 
     private fun updateBubbleMode(mode: BubbleMode) {
@@ -532,8 +569,17 @@ class FloatingOverlayService : Service() {
 
     private fun observeWakeWord() {
         val controller = (application as ShanchiApp).container.wakeWordController
+        isAppInForeground = controller.isAppForeground.value
+        serviceScope.launch {
+            controller.isAppForeground.collect { inForeground ->
+                isAppInForeground = inForeground
+                syncOverlayVisibility()
+            }
+        }
         serviceScope.launch {
             controller.state.collect { wakeState ->
+                latestWakeState = wakeState
+                syncOverlayVisibility()
                 val text = when (wakeState) {
                     is WakeWordController.WakeWordState.Listening ->
                         "Đang chờ câu đánh thức: \"${wakeState.phrases.take(2).joinToString(", ")}\""
@@ -585,13 +631,11 @@ class FloatingOverlayService : Service() {
 
         private const val CHANNEL_ID = "shanchi_overlay_channel"
         private const val NOTIFICATION_ID = 1001
-        private const val INACTIVITY_FADE_DELAY_MS = 5_000L
-        private const val IDLE_FADE_ALPHA = 0.05f
-        private const val MASCOT_IDLE_FADE_ALPHA = 0.52f
-        private const val FADE_OUT_DURATION_MS = 450L
-        private const val FADE_IN_DURATION_MS = 180L
-        private const val MASCOT_BUBBLE_SIZE_DP = 78
-        private const val ORB_BUBBLE_SIZE_DP = 64
+        private const val SHOW_DURATION_MS = 240L
+        private const val HIDE_DURATION_MS = 180L
+        private const val MASCOT_BUBBLE_SIZE_DP = 117
+        private const val ORB_BUBBLE_SIZE_DP = 96
+        private const val ACTIVE_DIM_AMOUNT = 0.42f
 
         private val _isRunning = MutableStateFlow(false)
         val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()

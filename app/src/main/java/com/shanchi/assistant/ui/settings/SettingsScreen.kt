@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ErrorOutline
@@ -116,6 +117,7 @@ fun SettingsScreen(
     resetToRootKey: Int = 0,
     onToggleOverlay: (Boolean) -> Unit,
     onSelectBubbleStyle: (BubbleStyle) -> Unit,
+    onPreviewWakeSound: (BubbleStyle) -> Unit,
     onToggleWakeWord: (Boolean) -> Unit,
     onDownloadModel: (WakeWordModelLang) -> Unit,
     onCancelDownload: (WakeWordModelLang) -> Unit,
@@ -445,9 +447,9 @@ fun SettingsScreen(
                                     SettingSwitchRow(
                                         title = "Bong bóng nổi",
                                         subtitle = if (bubbleStyle != BubbleStyle.SIRI_ORB) {
-                                            "Trợ lý ${bubbleStyle.label} điều khiển nhanh trên mọi ứng dụng"
+                                            "Trợ lý ${bubbleStyle.label} ẩn ở trạng thái chờ và hiện giữa đáy màn hình khi được đánh thức"
                                         } else {
-                                            "Quả cầu điều khiển nhanh trên mọi ứng dụng"
+                                            "Quả cầu ẩn ở trạng thái chờ và hiện giữa đáy màn hình khi được đánh thức"
                                         },
                                         checked = overlayRunning,
                                         switchColors = switchColors,
@@ -459,7 +461,8 @@ fun SettingsScreen(
                                         onSelectStyle = { nextStyle ->
                                             bubbleStyle = nextStyle
                                             onSelectBubbleStyle(nextStyle)
-                                        }
+                                        },
+                                        onPreviewWakeSound = onPreviewWakeSound
                                     )
 
                                     HorizontalDivider(color = ShanchiColors.BorderSoft)
@@ -489,7 +492,7 @@ fun SettingsScreen(
                                     )
 
                                     SettingSwitchRow(
-                                        title = "Phát tiếng \"tít\" khi đánh thức",
+                                        title = "Phát âm thanh linh vật khi đánh thức",
                                         checked = wakeWordBeepEnabled,
                                         switchColors = switchColors,
                                         onCheckedChange = {
@@ -1447,7 +1450,8 @@ private fun WakeWordModelRow(
 @Composable
 private fun BubbleStylePreviewCard(
     selectedStyle: BubbleStyle,
-    onSelectStyle: (BubbleStyle) -> Unit
+    onSelectStyle: (BubbleStyle) -> Unit,
+    onPreviewWakeSound: (BubbleStyle) -> Unit
 ) {
     var previewMode by remember { mutableStateOf(BubbleMode.IDLE) }
     var activeBubbleView by remember { mutableStateOf<AssistantBubbleController?>(null) }
@@ -1577,6 +1581,29 @@ private fun BubbleStylePreviewCard(
                         )
                     )
                 }
+            }
+
+            OutlinedButton(
+                onClick = {
+                    activeBubbleView?.triggerHappyReaction()
+                    onPreviewWakeSound(selectedStyle)
+                },
+                shape = RoundedCornerShape(50),
+                border = BorderStroke(1.dp, ShanchiColors.BorderSoft),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                    contentDescription = null,
+                    tint = ShanchiColors.SkyBlueDeep,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.size(6.dp))
+                Text(
+                    text = "Nghe tiếng",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = ShanchiColors.SkyBlueDeep
+                )
             }
         }
     }

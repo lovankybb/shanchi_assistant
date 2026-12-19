@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
 import com.shanchi.assistant.core.model.AssistantConfig
 import com.shanchi.assistant.core.model.AssistantState
+import com.shanchi.assistant.core.model.BubbleStyle
 import com.shanchi.assistant.core.settings.SettingsRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -51,6 +52,9 @@ class WakeWordController(
     private val _state = MutableStateFlow<WakeWordState>(WakeWordState.Disabled)
     val state: StateFlow<WakeWordState> = _state.asStateFlow()
 
+    private val _isAppForeground = MutableStateFlow(false)
+    val isAppForeground: StateFlow<Boolean> = _isAppForeground.asStateFlow()
+
     @Volatile
     private var latestConfig: AssistantConfig = AssistantConfig()
 
@@ -71,6 +75,9 @@ class WakeWordController(
 
     @Volatile
     private var isTriggering: Boolean = false
+
+    @Volatile
+    private var wakeTriggerCancelled: Boolean = false
 
     @Volatile
     private var activeEngineError: String? = null
@@ -147,6 +154,7 @@ class WakeWordController(
     fun setAppForeground(foreground: Boolean) {
         if (appForeground == foreground) return
         appForeground = foreground
+        _isAppForeground.value = foreground
         if (foreground) {
             activeEngineError = null
         }
@@ -178,6 +186,10 @@ class WakeWordController(
                 reconcileLocked()
             }
         }
+    }
+
+    fun cancelPendingWake() {
+        wakeTriggerCancelled = true
     }
 
     fun release() {
@@ -321,11 +333,14 @@ class WakeWordController(
         scope.launch {
             var shouldTrigger = false
             var beepEnabled = true
+            var bubbleStyle = BubbleStyle.CORGI
 
             controllerMutex.withLock {
                 if (!released && !isTriggering && isStillEligibleToListen()) {
                     isTriggering = true
+                    wakeTriggerCancelled = false
                     beepEnabled = latestConfig.wakeWordBeepEnabled
+                    bubbleStyle = latestConfig.bubbleStyle
                     _state.value = WakeWordState.WakeTriggered(phrase)
                     engine.stopAndRelease()
                     shouldTrigger = true
@@ -338,9 +353,9 @@ class WakeWordController(
             try {
                 onAcquireAudioFocus?.invoke()
                 if (beepEnabled) {
-                    beepPlayer.playWakeBeep()
+                    beepPlayer.playWakeBeep(bubbleStyle)
                 }
-                if (!released && !manualPause) {
+                if (!released && !manualPause && !wakeTriggerCancelled) {
                     triggeredCommand = true
                     withContext(Dispatchers.Main.immediate) {
                         onTriggerCommand()

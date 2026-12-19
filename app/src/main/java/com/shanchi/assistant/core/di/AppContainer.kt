@@ -72,7 +72,7 @@ class AppContainer(context: Context) {
     val audioFocusManager = AssistantAudioFocusManager(appContext)
 
     val wakeWordModelManager = WakeWordModelManager(appContext)
-    private val wakeWordBeepPlayer = WakeWordBeepPlayer()
+    val wakeWordBeepPlayer = WakeWordBeepPlayer(appContext)
     private val wakeWordEngine = VoskWakeWordEngine(appContext)
 
     lateinit var wakeWordController: WakeWordController

@@ -304,6 +304,11 @@ class MainActivity : ComponentActivity() {
                                         }
                                     }
                                 },
+                                onPreviewWakeSound = { style ->
+                                    scope.launch {
+                                        container.wakeWordBeepPlayer.playWakeBeep(style)
+                                    }
+                                },
                                 onToggleWakeWord = { enable ->
                                     scope.launch {
                                         container.settingsRepository.updateConfig {
