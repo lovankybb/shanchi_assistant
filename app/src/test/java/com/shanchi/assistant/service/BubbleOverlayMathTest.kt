@@ -289,4 +289,92 @@ class BubbleOverlayMathTest {
         assertEquals(paused.xPx, stillPaused.xPx, 0.001f)
         assertFalse(stillPaused.isWalking)
     }
+
+    @Test
+    fun stepLivelyBehavior_transitionsAcrossBehaviorsAndBoundsVerticalHop() {
+        val start = BubbleOverlayMath.LivelyPatrolState(
+            xPx = 200f,
+            direction = 1,
+            isWalking = true,
+            phaseRemainingSec = 0.05f,
+            behavior = LivelyBehavior.STROLL,
+            phaseDurationSec = 3.0f
+        )
+        // rBehavior = 0.62 -> HOP_STEP from STROLL
+        val seq = ArrayDeque(listOf(0.62f, 0.50f, 0.50f))
+        val hopStart = BubbleOverlayMath.stepLivelyBehavior(
+            state = start,
+            dtSec = 0.1f,
+            minX = 20f,
+            maxX = 800f,
+            baseSpeedPxPerSec = 100f,
+            maxTopRoamPx = 30f,
+            randomUnit = { seq.removeFirstOrNull() ?: 0.5f }
+        )
+        assertEquals(LivelyBehavior.HOP_STEP, hopStart.behavior)
+        assertTrue(hopStart.isWalking)
+        assertTrue(hopStart.xPx > 200f)
+
+        // Advance quarter-phase into HOP_STEP -> yOffsetPx should lift within (0, maxTopRoamPx]
+        val midHop = BubbleOverlayMath.stepLivelyBehavior(
+            state = hopStart,
+            dtSec = hopStart.phaseDurationSec * 0.25f,
+            minX = 20f,
+            maxX = 800f,
+            baseSpeedPxPerSec = 100f,
+            maxTopRoamPx = 30f
+        )
+        assertTrue("Expected positive hop yOffset, got ${midHop.yOffsetPx}", midHop.yOffsetPx > 0.5f)
+        assertTrue("Expected hop yOffset <= maxTopRoamPx", midHop.yOffsetPx <= 30.001f)
+    }
+
+    @Test
+    fun stepLivelyBehavior_lookAroundSweepsHeadAndSitTransitionsToNap() {
+        val lookStart = BubbleOverlayMath.LivelyPatrolState(
+            xPx = 300f,
+            direction = 1,
+            isWalking = false,
+            phaseRemainingSec = 1.5f,
+            behavior = LivelyBehavior.LOOK_AROUND,
+            phaseDurationSec = 2.0f
+        )
+        val lookStep = BubbleOverlayMath.stepLivelyBehavior(
+            state = lookStart,
+            dtSec = 0.05f,
+            minX = 20f,
+            maxX = 800f,
+            baseSpeedPxPerSec = 100f,
+            maxTopRoamPx = 20f
+        )
+        assertEquals(300f, lookStep.xPx, 0.001f)
+        assertFalse(lookStep.isWalking)
+        assertTrue("Expected non-zero lookYawDeg during LOOK_AROUND", kotlin.math.abs(lookStep.lookYawDeg) > 5f)
+
+        // SIT_REST with calmStreakCount >= 1 and r < 0.55 transitions into NAP
+        val sitExpiring = BubbleOverlayMath.LivelyPatrolState(
+            xPx = 300f,
+            direction = 1,
+            isWalking = false,
+            phaseRemainingSec = 0.02f,
+            behavior = LivelyBehavior.SIT_REST,
+            phaseDurationSec = 2.5f,
+            calmStreakCount = 1
+        )
+        val napSeq = ArrayDeque(listOf(0.20f, 0.50f, 0.50f))
+        val napState = BubbleOverlayMath.stepLivelyBehavior(
+            state = sitExpiring,
+            dtSec = 0.05f,
+            minX = 20f,
+            maxX = 800f,
+            baseSpeedPxPerSec = 100f,
+            randomUnit = { napSeq.removeFirstOrNull() ?: 0.5f }
+        )
+        assertEquals(LivelyBehavior.NAP, napState.behavior)
+        assertFalse(napState.isWalking)
+
+        val woken = BubbleOverlayMath.wakeLivelyState(napState)
+        assertEquals(LivelyBehavior.LOOK_AROUND, woken.behavior)
+        assertEquals(0f, woken.yOffsetPx, 0.001f)
+        assertEquals(0, woken.calmStreakCount)
+    }
 }

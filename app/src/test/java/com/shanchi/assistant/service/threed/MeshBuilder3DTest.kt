@@ -277,6 +277,52 @@ class MeshBuilder3DTest {
         assertTrue("Expected positive signed volume for yCleft, got $volume", volume > 0.0)
     }
 
+    @Test
+    fun `taperedLimbData flipper and lopEar have outward CCW winding and positive volume`() {
+        val variants = listOf(
+            MeshBuilder3D.taperedLimbData(
+                rx = 0.095f, rz = 0.155f, length = 0.38f,
+                rootScale = 0.92f, midBulge = 0.38f, curveX = -0.055f, curveZ = 0.02f
+            ),
+            MeshBuilder3D.taperedLimbData(
+                rx = 0.155f, rz = 0.086f, length = 0.56f,
+                rootScale = 0.52f, midBulge = 0.86f, curveX = 0.045f, curveZ = 0.045f
+            )
+        )
+        for (mesh in variants) {
+            assertBasicMeshValidity(mesh)
+            assertUnitNormals(mesh)
+            assertFaceNormalsAgreeWithVertexNormals(mesh, minDot = 0.15f)
+            val volume = computeSignedVolume(mesh)
+            assertTrue("Expected positive signed volume for taperedLimb, got $volume", volume > 0.0)
+        }
+    }
+
+    @Test
+    fun `heartData has outward CCW winding and positive signed volume`() {
+        val mesh = MeshBuilder3D.heartData(size = 0.065f, thickness = 0.022f)
+        assertBasicMeshValidity(mesh)
+        assertUnitNormals(mesh)
+        assertFaceNormalsAgreeWithVertexNormals(mesh, minDot = 0.15f)
+        val volume = computeSignedVolume(mesh)
+        assertTrue("Expected positive signed volume for heart, got $volume", volume > 0.0)
+    }
+
+    @Test
+    fun `questionMarkHookData and sleepZData have valid geometry and positive signed volume`() {
+        val qMesh = MeshBuilder3D.questionMarkHookData(scale = 0.11f, tubeRadius = 0.018f)
+        assertBasicMeshValidity(qMesh)
+        assertUnitNormals(qMesh)
+        assertFaceNormalsAgreeWithVertexNormals(qMesh, minDot = 0.15f)
+        assertTrue("Expected positive volume for questionMarkHook", computeSignedVolume(qMesh) > 0.0)
+
+        val zMesh = MeshBuilder3D.sleepZData(width = 0.080f, height = 0.098f, tubeRadius = 0.015f)
+        assertBasicMeshValidity(zMesh)
+        assertUnitNormals(zMesh)
+        assertFaceNormalsAgreeWithVertexNormals(zMesh, minDot = 0.15f)
+        assertTrue("Expected positive volume for sleepZ", computeSignedVolume(zMesh) > 0.0)
+    }
+
     // -------------------------------------------------------------------------
     // Geometry Verification Helpers
     // -------------------------------------------------------------------------

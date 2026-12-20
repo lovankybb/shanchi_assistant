@@ -69,6 +69,10 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
+
+    androidResources {
+        noCompress += listOf("glb", "ktx", "bin")
+    }
 }
 
 dependencies {
@@ -93,6 +97,9 @@ dependencies {
             type = "aar"
         }
     }
+    implementation(libs.filament.android)
+    implementation(libs.filament.gltfio)
+    implementation(libs.filament.utils)
 
     debugImplementation(libs.androidx.compose.ui.tooling)
 

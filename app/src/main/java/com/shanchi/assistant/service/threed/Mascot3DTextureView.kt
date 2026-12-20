@@ -9,19 +9,22 @@ import android.opengl.EGLDisplay
 import android.opengl.EGLSurface
 import android.os.SystemClock
 import android.util.AttributeSet
+import android.view.Choreographer
+import android.view.MotionEvent
 import android.view.TextureView
 import com.shanchi.assistant.core.model.BubbleStyle
 import com.shanchi.assistant.service.AssistantBubbleController
 import com.shanchi.assistant.service.BubbleMode
-import kotlin.math.PI
+import com.shanchi.assistant.service.LivelyBehavior
 import kotlin.math.exp
-import kotlin.math.max
-import kotlin.math.sin
-import kotlin.random.Random
 
 /**
- * Transparent OpenGL ES 2.0 [TextureView] rendering 3D animated mascots for
+ * Transparent 3D [TextureView] rendering mascots for
  * [com.shanchi.assistant.core.model.BubbleDisplayMode.LIVELY].
+ *
+ * Uses Google Filament + `gltfio` when a matching `.glb` asset exists under
+ * `assets/mascots/`, and seamlessly falls back to the procedural OpenGL ES 2.0
+ * renderer ([Mascot3DScene]) for `SIRI_ORB` or any missing `.glb`.
  */
 class Mascot3DTextureView @JvmOverloads constructor(
     context: Context,
@@ -36,10 +39,31 @@ class Mascot3DTextureView @JvmOverloads constructor(
     private var requestedMode: BubbleMode = BubbleMode.IDLE
 
     @Volatile
+    private var requestedBehavior: LivelyBehavior = LivelyBehavior.STROLL
+
+    @Volatile
     private var requestedAudioLevel: Float = 0f
 
     @Volatile
     private var requestedPressed: Boolean = false
+
+    @Volatile
+    private var requestedDragging: Boolean = false
+
+    @Volatile
+    private var requestedDragVelX: Float = 0f
+
+    @Volatile
+    private var requestedDragVelY: Float = 0f
+
+    @Volatile
+    private var requestedTouchNormX: Float = 0f
+
+    @Volatile
+    private var requestedTouchNormY: Float = 0f
+
+    @Volatile
+    private var requestedTouchActive: Boolean = false
 
     @Volatile
     private var requestedWalkSpeedNorm: Float = 0f
@@ -48,7 +72,19 @@ class Mascot3DTextureView @JvmOverloads constructor(
     private var requestedTargetYawDeg: Float = 0f
 
     @Volatile
+    private var requestedHeadLookYawDeg: Float = 0f
+
+    @Volatile
     private var happyTriggerFlag: Boolean = false
+
+    @Volatile
+    private var alertTriggerFlag: Boolean = false
+
+    @Volatile
+    private var speakEntryTriggerFlag: Boolean = false
+
+    @Volatile
+    private var landingSettleFlag: Boolean = false
 
     @Volatile
     private var animating: Boolean = false
@@ -59,6 +95,42 @@ class Mascot3DTextureView @JvmOverloads constructor(
     private var renderThread: GLRenderThread? = null
     private val threadLock = Any()
 
+    // Main-thread Google Filament backend for `.glb` mascots
+    private var filamentRenderer: FilamentMascotRenderer? = null
+    private val filamentSim = Mascot3DSimulation()
+    private var filamentLastTickMs: Long = 0L
+    private var filamentLastRenderMs: Long = 0L
+    private var choreographerScheduled: Boolean = false
+
+    private val frameCallback = object : Choreographer.FrameCallback {
+        override fun doFrame(frameTimeNanos: Long) {
+            choreographerScheduled = false
+            val renderer = filamentRenderer
+            if (!animating || renderer == null || !isAttachedToWindow) return
+
+            val nowMs = SystemClock.uptimeMillis()
+            val dt = if (filamentLastTickMs == 0L) 0.016f else ((nowMs - filamentLastTickMs) / 1000f)
+            filamentLastTickMs = nowMs
+
+            val input = snapshotControlInput(dt)
+            consumeTriggerFlags(filamentSim)
+            val animState = filamentSim.step(dt, input)
+
+            val calm = filamentSim.isCalmIdle(input)
+            val minPeriod = if (calm) FRAME_PERIOD_CALM_MS else 0L
+            if (minPeriod == 0L || (nowMs - filamentLastRenderMs) >= minPeriod) {
+                filamentLastRenderMs = nowMs
+                val hop = Mascot3DScene.computeHopOffset(animState)
+                val shake = Mascot3DScene.computeErrorShakeX(animState)
+                renderer.renderFrame(frameTimeNanos, requestedStyle, animState, hop, shake)
+            }
+
+            if (animating && filamentRenderer != null) {
+                scheduleNextChoreographerFrame()
+            }
+        }
+    }
+
     init {
         isOpaque = false
         surfaceTextureListener = this
@@ -68,13 +140,18 @@ class Mascot3DTextureView @JvmOverloads constructor(
         if (requestedStyle == style) return
         requestedStyle = style
         triggerHappyReaction()
+        if (isAttachedToWindow) {
+            syncActiveBackend()
+        }
     }
 
     override fun setBubbleMode(nextMode: BubbleMode) {
         if (requestedMode == nextMode) return
         requestedMode = nextMode
-        if (nextMode == BubbleMode.LISTENING || nextMode == BubbleMode.SPEAKING) {
-            happyTriggerFlag = true
+        when (nextMode) {
+            BubbleMode.LISTENING -> alertTriggerFlag = true
+            BubbleMode.SPEAKING -> speakEntryTriggerFlag = true
+            else -> Unit
         }
     }
 
@@ -84,38 +161,116 @@ class Mascot3DTextureView @JvmOverloads constructor(
 
     override fun onPressChanged(pressed: Boolean) {
         requestedPressed = pressed
+        if (!pressed) {
+            requestedDragging = false
+            requestedDragVelX = 0f
+            requestedDragVelY = 0f
+        }
+    }
+
+    override fun onDragDelta(dx: Float, dy: Float) {
+        requestedDragging = true
+        requestedDragVelX = (dx * 0.7f).coerceIn(-35f, 35f)
+        requestedDragVelY = (dy * 0.7f).coerceIn(-35f, 35f)
+    }
+
+    override fun onTouchFocus(normX: Float, normY: Float, active: Boolean) {
+        requestedTouchActive = active
+        if (active) {
+            requestedTouchNormX = normX.coerceIn(-1f, 1f)
+            requestedTouchNormY = normY.coerceIn(-1f, 1f)
+        } else {
+            requestedTouchNormX = 0f
+            requestedTouchNormY = 0f
+        }
     }
 
     override fun triggerHappyReaction() {
         happyTriggerFlag = true
     }
 
+    override fun triggerLandingSettle() {
+        requestedDragging = false
+        requestedDragVelX = 0f
+        requestedDragVelY = 0f
+        landingSettleFlag = true
+    }
+
     override fun setWalkMotion(walkSpeedNorm: Float, targetYawDeg: Float) {
-        requestedWalkSpeedNorm = walkSpeedNorm.coerceIn(0f, 1f)
+        val clampedSpeed = walkSpeedNorm.coerceIn(0f, 1.8f)
+        requestedBehavior = if (clampedSpeed > 0.05f) LivelyBehavior.STROLL else LivelyBehavior.LOOK_AROUND
+        requestedWalkSpeedNorm = clampedSpeed
         requestedTargetYawDeg = targetYawDeg.coerceIn(-85f, 85f)
+        requestedHeadLookYawDeg = 0f
+    }
+
+    override fun setLivelyBehavior(
+        behavior: LivelyBehavior,
+        walkSpeedNorm: Float,
+        targetYawDeg: Float,
+        headLookYawDeg: Float
+    ) {
+        requestedBehavior = behavior
+        requestedWalkSpeedNorm = walkSpeedNorm.coerceIn(0f, 1.8f)
+        requestedTargetYawDeg = targetYawDeg.coerceIn(-85f, 85f)
+        requestedHeadLookYawDeg = headLookYawDeg.coerceIn(-45f, 45f)
     }
 
     override fun startAnimation() {
-        synchronized(threadLock) {
-            animating = true
-            ensureRenderThreadLocked()
-            renderThread?.setPaused(false)
+        animating = true
+        if (!isAttachedToWindow) return
+        if (filamentRenderer != null) {
+            filamentLastTickMs = 0L
+            scheduleNextChoreographerFrame()
+        } else {
+            synchronized(threadLock) {
+                ensureRenderThreadLocked()
+                renderThread?.setPaused(false)
+            }
         }
     }
 
     override fun stopAnimation() {
+        animating = false
+        cancelChoreographerFrame()
         synchronized(threadLock) {
-            animating = false
             renderThread?.setPaused(true)
         }
     }
 
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+                val w = width.coerceAtLeast(1).toFloat()
+                val h = height.coerceAtLeast(1).toFloat()
+                val nx = ((event.x / w) * 2f - 1f).coerceIn(-1f, 1f)
+                val ny = ((event.y / h) * 2f - 1f).coerceIn(-1f, 1f)
+                onTouchFocus(nx, ny, active = true)
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                onTouchFocus(0f, 0f, active = false)
+            }
+        }
+        return super.dispatchTouchEvent(event)
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> onPressChanged(true)
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> onPressChanged(false)
+        }
+        return super.onTouchEvent(event)
+    }
+
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        syncActiveBackend()
         startAnimation()
     }
 
     override fun onDetachedFromWindow() {
+        cancelChoreographerFrame()
+        teardownFilament()
         shutdownRenderThread()
         super.onDetachedFromWindow()
     }
@@ -125,7 +280,9 @@ class Mascot3DTextureView @JvmOverloads constructor(
             surfaceAvailable = true
             surfaceWidth = width
             surfaceHeight = height
-            ensureRenderThreadLocked(surface)
+            if (filamentRenderer == null) {
+                ensureRenderThreadLocked(surface)
+            }
         }
     }
 
@@ -147,8 +304,107 @@ class Mascot3DTextureView @JvmOverloads constructor(
 
     override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
 
+    private fun syncActiveBackend() {
+        val style = requestedStyle
+        val shouldUseFilament = GlbMascotSpec.hasGlbAsset(context.assets, style)
+        if (shouldUseFilament) {
+            shutdownRenderThread()
+            val renderer = filamentRenderer ?: runCatching {
+                FilamentMascotRenderer(context, this)
+            }.getOrNull()?.also {
+                filamentRenderer = it
+            }
+            if (renderer != null && renderer.loadStyle(style)) {
+                if (animating) {
+                    scheduleNextChoreographerFrame()
+                }
+                return
+            }
+            // Corrupt or failed `.glb`: cleanly fall back to procedural GL ES 2.0
+            teardownFilament()
+        } else if (filamentRenderer != null) {
+            teardownFilament()
+        }
+
+        // Restore TextureView listener because UiHelper.detach() clears it
+        surfaceTextureListener = this
+        val st = surfaceTexture
+        if (isAvailable && st != null) {
+            synchronized(threadLock) {
+                surfaceAvailable = true
+                surfaceWidth = width
+                surfaceHeight = height
+                ensureRenderThreadLocked(st)
+                renderThread?.setPaused(!animating)
+            }
+        }
+    }
+
+    private fun teardownFilament() {
+        cancelChoreographerFrame()
+        filamentRenderer?.let { renderer ->
+            renderer.destroy()
+            filamentRenderer = null
+        }
+    }
+
+    private fun scheduleNextChoreographerFrame() {
+        if (choreographerScheduled || !animating || filamentRenderer == null) return
+        choreographerScheduled = true
+        Choreographer.getInstance().postFrameCallback(frameCallback)
+    }
+
+    private fun cancelChoreographerFrame() {
+        if (!choreographerScheduled) return
+        choreographerScheduled = false
+        Choreographer.getInstance().removeFrameCallback(frameCallback)
+    }
+
+    private fun snapshotControlInput(dtSec: Float): Mascot3DControlInput {
+        val input = Mascot3DControlInput(
+            mode = requestedMode,
+            behavior = requestedBehavior,
+            audioLevel = requestedAudioLevel,
+            pressed = requestedPressed,
+            dragging = requestedDragging,
+            dragVelX = requestedDragVelX,
+            dragVelY = requestedDragVelY,
+            touchNormX = requestedTouchNormX,
+            touchNormY = requestedTouchNormY,
+            touchActive = requestedTouchActive,
+            walkSpeedNorm = requestedWalkSpeedNorm,
+            targetYawDeg = requestedTargetYawDeg,
+            headLookYawDeg = requestedHeadLookYawDeg
+        )
+        if (requestedDragging) {
+            val factor = 1f - exp(-10f * dtSec.coerceIn(0.001f, 0.05f))
+            requestedDragVelX += (0f - requestedDragVelX) * factor
+            requestedDragVelY += (0f - requestedDragVelY) * factor
+        }
+        return input
+    }
+
+    private fun consumeTriggerFlags(sim: Mascot3DSimulation) {
+        if (happyTriggerFlag) {
+            happyTriggerFlag = false
+            sim.triggerHappy()
+        }
+        if (alertTriggerFlag) {
+            alertTriggerFlag = false
+            sim.triggerAlert()
+        }
+        if (speakEntryTriggerFlag) {
+            speakEntryTriggerFlag = false
+            sim.triggerSpeakEntry()
+        }
+        if (landingSettleFlag) {
+            landingSettleFlag = false
+            sim.triggerLandingSettle()
+        }
+    }
+
     private fun ensureRenderThreadLocked(surface: SurfaceTexture? = surfaceTexture) {
-        if (!surfaceAvailable || surface == null) return
+        if (!surfaceAvailable || surface == null || filamentRenderer != null) return
         if (renderThread != null) return
         val thread = GLRenderThread(surface, surfaceWidth, surfaceHeight, !animating)
         renderThread = thread
@@ -181,26 +437,7 @@ class Mascot3DTextureView @JvmOverloads constructor(
         private var eglDisplay: EGLDisplay = EGL14.EGL_NO_DISPLAY
         private var eglContext: EGLContext = EGL14.EGL_NO_CONTEXT
         private var eglSurface: EGLSurface = EGL14.EGL_NO_SURFACE
-
-        // Simulation state (owned by GL thread)
-        private var timeSec = 0f
-        private var walkPhase = 0f
-        private var smoothWalkSpeed = 0f
-        private var currentYawDeg = 0f
-        private var smoothAudio = 0f
-        private var pressWeight = 0f
-        private var happyTime = 0f
-        private var listenWeight = 0f
-        private var thinkWeight = 0f
-        private var speakWeight = 0f
-        private var confirmWeight = 0f
-        private var errorWeight = 0f
-        private var errorAnimSec = 0f
-        private var lastMode = BubbleMode.IDLE
-
-        private var nextBlinkSec = 2.0f
-        private var blinkTimer = -1f
-        private var blinkAmount = 0f
+        private val simulation = Mascot3DSimulation()
 
         fun setPaused(pause: Boolean) {
             synchronized(lock) {
@@ -263,12 +500,20 @@ class Mascot3DTextureView @JvmOverloads constructor(
                     val dt = ((frameStartMs - lastTickMs) / 1000f).coerceIn(0.001f, 0.05f)
                     lastTickMs = frameStartMs
 
-                    val animState = stepSimulation(dt)
+                    val input = snapshotControlInput(dt)
+                    consumeTriggerFlags(simulation)
+                    val animState = simulation.step(dt, input)
                     scene.render(requestedStyle, animState)
                     EGL14.eglSwapBuffers(eglDisplay, eglSurface)
 
+                    val framePeriodMs = if (simulation.isCalmIdle(input)) {
+                        FRAME_PERIOD_CALM_MS
+                    } else {
+                        FRAME_PERIOD_MS
+                    }
+
                     val elapsedMs = SystemClock.uptimeMillis() - frameStartMs
-                    val sleepMs = FRAME_PERIOD_MS - elapsedMs
+                    val sleepMs = framePeriodMs - elapsedMs
                     if (sleepMs > 1L) {
                         synchronized(lock) {
                             if (!shouldExit && !paused) {
@@ -281,87 +526,6 @@ class Mascot3DTextureView @JvmOverloads constructor(
                 scene.release()
                 releaseEgl()
             }
-        }
-
-        private fun stepSimulation(dt: Float): Mascot3DAnimState {
-            timeSec += dt
-            val mode = requestedMode
-            if (mode != lastMode) {
-                if (mode == BubbleMode.ERROR) errorAnimSec = 0f
-                lastMode = mode
-            }
-
-            if (happyTriggerFlag) {
-                happyTriggerFlag = false
-                happyTime = Mascot3DScene.HAPPY_DURATION_SEC
-            }
-            if (happyTime > 0f) {
-                happyTime = max(0f, happyTime - dt)
-            }
-
-            smoothAudio = damp(smoothAudio, requestedAudioLevel, 12f, dt)
-            pressWeight = damp(pressWeight, if (requestedPressed) 1f else 0f, 18f, dt)
-            listenWeight = damp(listenWeight, if (mode == BubbleMode.LISTENING) 1f else 0f, 8f, dt)
-            thinkWeight = damp(thinkWeight, if (mode == BubbleMode.THINKING) 1f else 0f, 7f, dt)
-            speakWeight = damp(speakWeight, if (mode == BubbleMode.SPEAKING) 1f else 0f, 8f, dt)
-            confirmWeight = damp(confirmWeight, if (mode == BubbleMode.AWAITING_CONFIRMATION) 1f else 0f, 8f, dt)
-            errorWeight = damp(errorWeight, if (mode == BubbleMode.ERROR) 1f else 0f, 10f, dt)
-            if (mode == BubbleMode.ERROR) errorAnimSec += dt
-
-            smoothWalkSpeed = damp(smoothWalkSpeed, requestedWalkSpeedNorm, 10f, dt)
-            walkPhase += dt * (2.5f + smoothWalkSpeed * 8.5f) * smoothWalkSpeed
-            currentYawDeg = damp(currentYawDeg, requestedTargetYawDeg, 9f, dt)
-
-            if (blinkTimer >= 0f) {
-                blinkTimer += dt
-                if (blinkTimer >= BLINK_DURATION_SEC) {
-                    blinkAmount = 0f
-                    blinkTimer = -1f
-                    nextBlinkSec = timeSec + 2.6f + Random.nextFloat() * 2.4f
-                } else {
-                    blinkAmount = sin((blinkTimer / BLINK_DURATION_SEC) * PI.toFloat()).coerceIn(0f, 1f)
-                }
-            } else if (timeSec >= nextBlinkSec) {
-                blinkTimer = 0f
-            }
-
-            // Accent color blend for aura/orb
-            var ar = 0.38f; var ag = 0.65f; var ab = 0.98f
-            if (listenWeight > 0.01f) {
-                ar = lerp(ar, 0.13f, listenWeight); ag = lerp(ag, 0.83f, listenWeight); ab = lerp(ab, 0.93f, listenWeight)
-            }
-            if (thinkWeight > 0.01f) {
-                ar = lerp(ar, 0.51f, thinkWeight); ag = lerp(ag, 0.55f, thinkWeight); ab = lerp(ab, 0.97f, thinkWeight)
-            }
-            if (speakWeight > 0.01f) {
-                ar = lerp(ar, 0.18f, speakWeight); ag = lerp(ag, 0.83f, speakWeight); ab = lerp(ab, 0.75f, speakWeight)
-            }
-            if (confirmWeight > 0.01f) {
-                ar = lerp(ar, 0.96f, confirmWeight); ag = lerp(ag, 0.62f, confirmWeight); ab = lerp(ab, 0.04f, confirmWeight)
-            }
-            if (errorWeight > 0.01f) {
-                ar = lerp(ar, 0.96f, errorWeight); ag = lerp(ag, 0.25f, errorWeight); ab = lerp(ab, 0.37f, errorWeight)
-            }
-
-            return Mascot3DAnimState(
-                timeSec = timeSec,
-                walkPhase = walkPhase,
-                walkSpeedNorm = smoothWalkSpeed,
-                currentYawDeg = currentYawDeg,
-                blinkAmount = blinkAmount,
-                happyTime = happyTime,
-                pressWeight = pressWeight,
-                audioLevel = smoothAudio,
-                listenWeight = listenWeight,
-                thinkWeight = thinkWeight,
-                speakWeight = speakWeight,
-                confirmWeight = confirmWeight,
-                errorWeight = errorWeight,
-                errorAnimSec = errorAnimSec,
-                accentR = ar,
-                accentG = ag,
-                accentB = ab
-            )
         }
 
         private fun initEgl(): Boolean {
@@ -443,15 +607,8 @@ class Mascot3DTextureView @JvmOverloads constructor(
         }
     }
 
-    private fun damp(current: Float, target: Float, rate: Float, dt: Float): Float {
-        val factor = 1f - exp(-rate * dt)
-        return current + (target - current) * factor
-    }
-
-    private fun lerp(a: Float, b: Float, t: Float): Float = a + (b - a) * t.coerceIn(0f, 1f)
-
     companion object {
         private const val FRAME_PERIOD_MS = 16L
-        private const val BLINK_DURATION_SEC = 0.21f
+        private const val FRAME_PERIOD_CALM_MS = 33L
     }
 }

@@ -256,6 +256,98 @@ internal object MeshBuilder3D {
     }
 
     /**
+     * Smooth downward-extending tapered limb / flipper / floppy lop ear starting at y = 0
+     * and extending down to y = -[length] with optional X/Z curvature.
+     */
+    fun taperedLimb(
+        rx: Float,
+        rz: Float,
+        length: Float,
+        rootScale: Float = 0.90f,
+        midBulge: Float = 0.45f,
+        curveX: Float = 0f,
+        curveZ: Float = 0f,
+        rings: Int = 16,
+        segs: Int = 20
+    ): GpuMesh = taperedLimbData(
+        rx, rz, length, rootScale, midBulge, curveX, curveZ, rings, segs
+    ).toGpuMesh()
+
+    fun taperedLimbData(
+        rx: Float,
+        rz: Float,
+        length: Float,
+        rootScale: Float = 0.90f,
+        midBulge: Float = 0.45f,
+        curveX: Float = 0f,
+        curveZ: Float = 0f,
+        rings: Int = 20,
+        segs: Int = 20
+    ): MeshData {
+        val positions = ArrayList<Float>((rings * (segs + 1) + segs + 3) * 3)
+        val indices = ArrayList<Short>((rings + 2) * segs * 6)
+
+        for (r in 0 until rings) {
+            val t = r.toFloat() / rings
+            val envelope = sin((1f - t) * PI.toFloat() * 0.5f).coerceAtLeast(0f).pow(0.75f)
+            val profile = rootScale + (midBulge - rootScale * 0.35f) * sin(t * PI.toFloat())
+            val radiusScale = profile * envelope
+            val y = -t * length
+            // Smoothstep curve has zero derivative at t=1 so tip apex stays strictly inside final ring
+            val curveT = t * t * (3f - 2f * t)
+            val xOff = curveX * curveT
+            val zOff = curveZ * curveT
+            for (s in 0..segs) {
+                val phi = (s.toFloat() / segs) * (2f * PI.toFloat())
+                positions.add(cos(phi) * rx * radiusScale + xOff)
+                positions.add(y)
+                positions.add(sin(phi) * rz * radiusScale + zOff)
+            }
+        }
+
+        // Separate top cap ring at y = 0 for crisp outward +Y normals
+        val topCapRingBase = positions.size / 3
+        for (s in 0..segs) {
+            positions.add(positions[s * 3])
+            positions.add(positions[s * 3 + 1])
+            positions.add(positions[s * 3 + 2])
+        }
+
+        val topCenterIdx = (positions.size / 3).toShort()
+        positions.add(0f); positions.add(0f); positions.add(0f)
+
+        val tipApexIdx = (positions.size / 3).toShort()
+        positions.add(curveX); positions.add(-length); positions.add(curveZ)
+
+        val stride = segs + 1
+        for (s in 0 until segs) {
+            val a = (topCapRingBase + s).toShort()
+            val d = (topCapRingBase + s + 1).toShort()
+            indices.add(a); indices.add(topCenterIdx); indices.add(d)
+        }
+
+        for (r in 0 until rings - 1) {
+            for (s in 0 until segs) {
+                val a = (r * stride + s).toShort()
+                val b = ((r + 1) * stride + s).toShort()
+                val c = ((r + 1) * stride + s + 1).toShort()
+                val d = (r * stride + s + 1).toShort()
+                indices.add(a); indices.add(d); indices.add(b)
+                indices.add(d); indices.add(c); indices.add(b)
+            }
+        }
+
+        val lastRingBase = (rings - 1) * stride
+        for (s in 0 until segs) {
+            val a = (lastRingBase + s).toShort()
+            val d = (lastRingBase + s + 1).toShort()
+            indices.add(a); indices.add(d); indices.add(tipApexIdx)
+        }
+
+        return buildWithSmoothNormals(positions, indices)
+    }
+
+    /**
      * Smooth capsule centered at origin along the Y axis.
      */
     fun capsule(
@@ -711,6 +803,150 @@ internal object MeshBuilder3D {
             indices.add(1.toShort()); indices.add(pB); indices.add(pA)
         }
 
+        return buildWithSmoothNormals(positions, indices)
+    }
+
+    /**
+     * Pillowed closed 3D heart in XY plane facing +Z for happy/affection reactions.
+     */
+    fun heart(
+        size: Float = 0.046f,
+        thickness: Float = 0.018f,
+        latSegs: Int = 10,
+        segs: Int = 32
+    ): GpuMesh = heartData(size, thickness, latSegs, segs).toGpuMesh()
+
+    fun heartData(
+        size: Float = 0.046f,
+        thickness: Float = 0.018f,
+        latSegs: Int = 10,
+        segs: Int = 32
+    ): MeshData {
+        val positions = ArrayList<Float>(((latSegs - 1) * (segs + 1) + 2) * 3)
+        val indices = ArrayList<Short>(latSegs * segs * 6)
+        val normScale = size * 0.95f
+
+        val frontApexIdx = 0.toShort()
+        positions.add(0f); positions.add(0f); positions.add(thickness)
+
+        for (lat in 1 until latSegs) {
+            val alpha = (lat.toFloat() / latSegs) * PI.toFloat()
+            val rFrac = sin(alpha)
+            val z = cos(alpha) * thickness
+            for (s in 0..segs) {
+                val phi = (s.toFloat() / segs) * (2f * PI.toFloat())
+                val hx = sin(phi) * (1.0f - 0.12f * cos(phi))
+                val hy = cos(phi) * 0.85f - 0.32f * cos(2f * phi) - 0.08f * cos(3f * phi) + 0.18f
+                positions.add(hx * normScale * rFrac)
+                positions.add(hy * normScale * rFrac)
+                positions.add(z)
+            }
+        }
+
+        val backApexIdx = (positions.size / 3).toShort()
+        positions.add(0f); positions.add(0f); positions.add(-thickness)
+
+        val stride = segs + 1
+        val firstRingBase = 1
+        for (s in 0 until segs) {
+            val b = (firstRingBase + s).toShort()
+            val c = (firstRingBase + s + 1).toShort()
+            indices.add(frontApexIdx); indices.add(c); indices.add(b)
+        }
+        for (lat in 1 until latSegs - 1) {
+            val r0 = firstRingBase + (lat - 1) * stride
+            val r1 = firstRingBase + lat * stride
+            for (s in 0 until segs) {
+                val a = (r0 + s).toShort()
+                val b = (r1 + s).toShort()
+                val c = (r1 + s + 1).toShort()
+                val d = (r0 + s + 1).toShort()
+                indices.add(a); indices.add(d); indices.add(b)
+                indices.add(d); indices.add(c); indices.add(b)
+            }
+        }
+        val lastRingBase = firstRingBase + (latSegs - 2) * stride
+        for (s in 0 until segs) {
+            val a = (lastRingBase + s).toShort()
+            val d = (lastRingBase + s + 1).toShort()
+            indices.add(a); indices.add(d); indices.add(backApexIdx)
+        }
+
+        return buildWithSmoothNormals(positions, indices)
+    }
+
+    /**
+     * Closed 3D question-mark hook tube in XY plane for [BubbleMode.AWAITING_CONFIRMATION].
+     * Combine with a small sphere dot beneath it.
+     */
+    fun questionMarkHook(
+        scale: Float = 0.085f,
+        tubeRadius: Float = 0.014f
+    ): GpuMesh = questionMarkHookData(scale, tubeRadius).toGpuMesh()
+
+    fun questionMarkHookData(
+        scale: Float = 0.085f,
+        tubeRadius: Float = 0.014f
+    ): MeshData {
+        val positions = ArrayList<Float>()
+        val indices = ArrayList<Short>()
+        val path = ArrayList<FloatArray>(22)
+        // Top hook arc from left (-0.42, 0.55) up over (0, 0.95) to right (0.44, 0.56)
+        for (i in 0..12) {
+            val t = i / 12f
+            val ang = PI.toFloat() * (0.92f - t * 1.15f)
+            val x = cos(ang) * 0.44f * scale
+            val y = (0.55f + sin(ang) * 0.42f) * scale
+            path.add(floatArrayOf(x, y, 0f))
+        }
+        // Smooth S-bend down to center stem
+        val stemPts = arrayOf(
+            floatArrayOf(0.24f * scale, 0.24f * scale, 0f),
+            floatArrayOf(0.05f * scale, 0.12f * scale, 0f),
+            floatArrayOf(0f, -0.04f * scale, 0f),
+            floatArrayOf(0f, -0.20f * scale, 0f)
+        )
+        for (p in stemPts) path.add(p)
+        appendXYPlaneSweptTube(positions, indices, path, tubeRadius, radialSegs = 12, capRings = 4)
+        return buildWithSmoothNormals(positions, indices)
+    }
+
+    /**
+     * Closed 3D "Z" glyph tube in XY plane for sleepy/nap indicators.
+     */
+    fun sleepZ(
+        width: Float = 0.068f,
+        height: Float = 0.084f,
+        tubeRadius: Float = 0.012f
+    ): GpuMesh = sleepZData(width, height, tubeRadius).toGpuMesh()
+
+    fun sleepZData(
+        width: Float = 0.068f,
+        height: Float = 0.084f,
+        tubeRadius: Float = 0.012f
+    ): MeshData {
+        val positions = ArrayList<Float>()
+        val indices = ArrayList<Short>()
+        val hw = width * 0.5f
+        val hh = height * 0.5f
+        val topBar = listOf(
+            floatArrayOf(-hw, hh, 0f),
+            floatArrayOf(0f, hh, 0f),
+            floatArrayOf(hw, hh, 0f)
+        )
+        val diagBar = listOf(
+            floatArrayOf(hw, hh, 0f),
+            floatArrayOf(0f, 0f, 0f),
+            floatArrayOf(-hw, -hh, 0f)
+        )
+        val bottomBar = listOf(
+            floatArrayOf(-hw, -hh, 0f),
+            floatArrayOf(0f, -hh, 0f),
+            floatArrayOf(hw, -hh, 0f)
+        )
+        appendXYPlaneSweptTube(positions, indices, topBar, tubeRadius, radialSegs = 10, capRings = 3)
+        appendXYPlaneSweptTube(positions, indices, diagBar, tubeRadius, radialSegs = 10, capRings = 3)
+        appendXYPlaneSweptTube(positions, indices, bottomBar, tubeRadius, radialSegs = 10, capRings = 3)
         return buildWithSmoothNormals(positions, indices)
     }
 

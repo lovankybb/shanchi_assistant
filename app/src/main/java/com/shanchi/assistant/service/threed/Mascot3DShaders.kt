@@ -161,7 +161,7 @@ internal class Mascot3DShaders {
 
             void main() {
                 vec3 N = normalize(vWorldNormal);
-                vec3 V = normalize(vec3(0.0, 0.34, 3.25) - vWorldPos);
+                vec3 V = normalize(vec3(0.0, 0.28, 2.84) - vWorldPos);
 
                 vec3 keyDir = normalize(vec3(0.42, 0.82, 0.72));
                 vec3 fillDir = normalize(vec3(-0.68, 0.28, 0.54));
@@ -170,36 +170,39 @@ internal class Mascot3DShaders {
                 float fillDiff = max(dot(N, fillDir), 0.0);
 
                 // Wrap diffuse keeps plush shapes bright and soft without blowing out light pastels
-                float softKey = clamp((dot(N, keyDir) + 0.48) / 1.48, 0.0, 1.0);
+                float softKey = clamp((dot(N, keyDir) + 0.52) / 1.52, 0.0, 1.0);
                 float hemi = N.y * 0.5 + 0.5;
-                vec3 ambient = mix(vec3(0.58, 0.58, 0.64), vec3(0.84, 0.85, 0.88), hemi) * 0.58;
+                vec3 shadowTint = mix(vec3(0.76, 0.73, 0.84), vec3(1.00, 0.99, 0.96), softKey);
+                vec3 ambient = mix(vec3(0.56, 0.54, 0.64), vec3(0.88, 0.87, 0.90), hemi) * 0.56;
 
-                vec3 litColor = uBaseColor.rgb * (
+                vec3 litColor = uBaseColor.rgb * shadowTint * (
                     ambient +
-                    vec3(1.0, 0.99, 0.96) * softKey * 0.52 +
-                    vec3(0.78, 0.88, 1.0) * fillDiff * 0.18
+                    vec3(1.0, 0.99, 0.96) * softKey * 0.56 +
+                    vec3(0.80, 0.90, 1.0) * fillDiff * 0.20
                 );
 
-                // Subtle deterministic 3D micro-velvet grain for plush fur (0 for vinyl/eyes/nose)
-                float g1 = sin(vLocalPos.x * 47.0 + vLocalPos.y * 53.0 + vLocalPos.z * 41.0);
-                float g2 = cos(vLocalPos.x * 89.0 - vLocalPos.y * 73.0 + vLocalPos.z * 97.0);
-                float furGrain = sin((g1 + g2) * 3.14159) * 0.018 * uFurStrength;
-                litColor *= (1.0 + furGrain);
+                // Soft velvet subsurface fuzz rim (clean at small 59dp-88dp overlay sizes)
+                float ndv = max(dot(N, V), 0.0);
+                float velvetFuzz = pow(1.0 - ndv, 1.75) * uFurStrength * 0.22;
+                litColor += mix(uBaseColor.rgb, uRimColor, 0.55) * velvetFuzz;
 
-                // Specular highlight (sharp for eyes/nose, subtle for fur)
+                // Subtle bottom contact grounding AO near floor plane
+                float groundAo = mix(0.88, 1.0, smoothstep(-0.52, -0.18, vWorldPos.y));
+                litColor *= mix(1.0, groundAo, clamp(uContourStrength, 0.0, 1.0));
+
+                // Specular highlight (crisp for eyes/beak/nose, soft satin for plush)
                 vec3 H = normalize(keyDir + V);
                 float spec = pow(max(dot(N, H), 0.0), max(uShininess, 2.0)) * uSpecular * (0.35 + 0.65 * keyDiff);
                 litColor += vec3(1.0) * spec;
 
                 // Soft plush Fresnel rim
-                float ndv = max(dot(N, V), 0.0);
-                float fresnel = pow(1.0 - ndv, 2.5) * uFresnel * 0.42;
+                float fresnel = pow(1.0 - ndv, 2.5) * uFresnel * 0.44;
                 litColor += uRimColor * fresnel;
                 litColor += uEmissive;
 
                 // Subtle silhouette contour darkening to separate overlapping same-color parts
                 float contour = pow(1.0 - ndv, 3.0) * uContourStrength;
-                litColor *= (1.0 - contour * 0.14);
+                litColor *= (1.0 - contour * 0.13);
 
                 float a = uBaseColor.a;
                 gl_FragColor = vec4(clamp(litColor, 0.0, 1.0) * a, a);
@@ -231,9 +234,18 @@ internal class Mascot3DShaders {
                     // Soft grounded shadow disc
                     alpha = smoothstep(1.0, 0.08, dist);
                     alpha = alpha * alpha * uColor.a;
+                } else if (uRingMode < 1.5) {
+                    // Dual expanding sound/state aura ripples
+                    float p1 = fract(uTime * 1.15);
+                    float p2 = fract(uTime * 1.15 + 0.5);
+                    float c1 = 0.40 + p1 * 0.52;
+                    float c2 = 0.40 + p2 * 0.52;
+                    float b1 = exp(-pow((dist - c1) / 0.10, 2.0)) * (1.0 - p1 * 0.78);
+                    float b2 = exp(-pow((dist - c2) / 0.10, 2.0)) * (1.0 - p2 * 0.78);
+                    alpha = clamp(b1 + b2, 0.0, 1.0) * uColor.a;
                 } else {
-                    // Expanding sound/state aura ring
-                    float ringCenter = 0.72 + 0.10 * sin(uTime * 5.0);
+                    // Crisp pulsing confirmation/error/thinking halo ring
+                    float ringCenter = 0.72 + 0.08 * sin(uTime * 4.5);
                     float band = exp(-pow((dist - ringCenter) / 0.13, 2.0));
                     alpha = band * uColor.a;
                 }
@@ -251,7 +263,7 @@ internal class Mascot3DShaders {
 
             void main() {
                 vec3 N = normalize(vWorldNormal);
-                vec3 V = normalize(vec3(0.0, 0.34, 3.25) - vWorldPos);
+                vec3 V = normalize(vec3(0.0, 0.28, 2.84) - vWorldPos);
 
                 float swirl1 = sin(N.x * 4.2 + uTime * 2.1 + N.y * 2.4);
                 float swirl2 = cos(N.z * 3.8 - uTime * 1.7 + N.x * 2.0);

@@ -83,6 +83,7 @@ class FloatingOverlayService : Service() {
     private var currentSizeScale: Float = AssistantConfig.DEFAULT_BUBBLE_SIZE_SCALE
     private var latestBubbleMode: BubbleMode = BubbleMode.IDLE
     private var statusCard: LinearLayout? = null
+    private var statusCardBg: GradientDrawable? = null
     private var statusText: TextView? = null
     private var actionRow: LinearLayout? = null
     private var confirmBtn: Button? = null
@@ -335,6 +336,7 @@ class FloatingOverlayService : Service() {
         rootView = container
         bubbleView = bubble
         statusCard = card
+        statusCardBg = cardBg
         statusText = tv
         actionRow = actions
         confirmBtn = confirm
@@ -502,7 +504,9 @@ class FloatingOverlayService : Service() {
                 xPx = clampedMascotX.toFloat(),
                 direction = 1,
                 isWalking = true,
-                phaseRemainingSec = LIVELY_WALK_DURATION_SEC
+                phaseRemainingSec = 3.6f,
+                behavior = LivelyBehavior.STROLL,
+                phaseDurationSec = 3.6f
             )
 
         applyContainerLayoutForMode()
@@ -514,7 +518,8 @@ class FloatingOverlayService : Service() {
         } else {
             clampedMascotX - (bubbleView?.left ?: 0)
         }
-        params.y = topY
+        val activeYOffset = if (isConversationActive()) 0 else (livelyPatrolState?.yOffsetPx?.roundToInt() ?: 0)
+        params.y = topY + activeYOffset
         runCatching { windowManager.updateViewLayout(container, params) }
     }
 
@@ -597,8 +602,10 @@ class FloatingOverlayService : Service() {
                 return@setOnTouchListener when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
                         isDraggingLively = true
+                        livelyPatrolState = livelyPatrolState?.let { BubbleOverlayMath.wakeLivelyState(it) }
                         syncLivelyPatrolState()
                         dragStartBubbleScreenX = params.x + bubble.left
+                        dragStartY = params.y
                         initialTouchX = event.rawX
                         initialTouchY = event.rawY
                         lastTouchX = event.rawX
@@ -612,6 +619,7 @@ class FloatingOverlayService : Service() {
                         val dx = (event.rawX - initialTouchX).toInt()
                         val dy = (event.rawY - initialTouchY).toInt()
                         val stepDx = event.rawX - lastTouchX
+                        val stepDy = event.rawY - lastTouchY
                         lastTouchX = event.rawX
                         lastTouchY = event.rawY
 
@@ -633,18 +641,28 @@ class FloatingOverlayService : Service() {
                                 bounds = bounds
                             )
                             val topY = BubbleOverlayMath.livelyTopY(bounds, dp(LIVELY_TOP_MARGIN_DP))
+                            val maxRoamPx = dp(LIVELY_TOP_ROAM_DP)
+                            val clampedY = (dragStartY + dy).coerceIn(topY, topY + maxRoamPx)
+                            val yOff = (clampedY - topY).toFloat()
                             livelyPatrolState = (livelyPatrolState ?: BubbleOverlayMath.LivelyPatrolState(
                                 xPx = clampedX.toFloat()
                             )).copy(
                                 xPx = clampedX.toFloat(),
-                                isWalking = false
+                                isWalking = false,
+                                yOffsetPx = yOff
                             )
                             val leanYaw = if (abs(stepDx) > 0.5f) {
                                 (stepDx * 4f).coerceIn(-45f, 45f)
                             } else 0f
-                            bubbleController?.setWalkMotion(walkSpeedNorm = 0f, targetYawDeg = leanYaw)
+                            bubbleController?.onDragDelta(stepDx, stepDy)
+                            bubbleController?.setLivelyBehavior(
+                                behavior = LivelyBehavior.LOOK_AROUND,
+                                walkSpeedNorm = 0f,
+                                targetYawDeg = leanYaw,
+                                headLookYawDeg = 0f
+                            )
                             params.x = clampedX - bubble.left
-                            params.y = topY
+                            params.y = clampedY
                             runCatching { windowManager.updateViewLayout(container, params) }
                         }
                         true
@@ -652,7 +670,10 @@ class FloatingOverlayService : Service() {
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                         isDraggingLively = false
                         bubbleController?.onPressChanged(false)
-                        if (!moved) {
+                        if (moved) {
+                            bubbleController?.triggerLandingSettle()
+                            livelyPatrolState = livelyPatrolState?.let { BubbleOverlayMath.wakeLivelyState(it) }
+                        } else {
                             gestureDetector.onTouchEvent(event)
                         }
                         syncLivelyPatrolState()
@@ -899,6 +920,7 @@ class FloatingOverlayService : Service() {
         }
 
         applyContainerLayoutForMode()
+        applyStatusCardForState(latestAssistantState)
         when (currentDisplayMode) {
             BubbleDisplayMode.DEFAULT -> {
                 params.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
@@ -1133,13 +1155,26 @@ class FloatingOverlayService : Service() {
             livelyPatrolJob?.cancel()
             livelyPatrolJob = null
             if (currentDisplayMode == BubbleDisplayMode.LIVELY && !isDraggingLively) {
-                livelyPatrolState = livelyPatrolState?.copy(isWalking = false)
-                bubbleController?.setWalkMotion(walkSpeedNorm = 0f, targetYawDeg = 0f)
-                if (statusCard?.visibility == View.VISIBLE) {
-                    rootView?.post {
-                        if (currentDisplayMode == BubbleDisplayMode.LIVELY) {
-                            applyLivelyTopLayout()
-                        }
+                if (isConversationActive()) {
+                    livelyPatrolState = livelyPatrolState?.let { BubbleOverlayMath.wakeLivelyState(it) }
+                    bubbleController?.setLivelyBehavior(
+                        behavior = LivelyBehavior.LOOK_AROUND,
+                        walkSpeedNorm = 0f,
+                        targetYawDeg = 0f,
+                        headLookYawDeg = 0f
+                    )
+                } else {
+                    livelyPatrolState = livelyPatrolState?.copy(isWalking = false, yOffsetPx = 0f)
+                    bubbleController?.setLivelyBehavior(
+                        behavior = LivelyBehavior.SIT_REST,
+                        walkSpeedNorm = 0f,
+                        targetYawDeg = 0f,
+                        headLookYawDeg = 0f
+                    )
+                }
+                rootView?.post {
+                    if (currentDisplayMode == BubbleDisplayMode.LIVELY) {
+                        applyLivelyTopLayout()
                     }
                 }
             }
@@ -1176,33 +1211,51 @@ class FloatingOverlayService : Service() {
                     xPx = (minX + maxX) / 2f,
                     direction = 1,
                     isWalking = true,
-                    phaseRemainingSec = LIVELY_WALK_DURATION_SEC
+                    phaseRemainingSec = 3.6f,
+                    behavior = LivelyBehavior.STROLL,
+                    phaseDurationSec = 3.6f
                 )
-                val next = BubbleOverlayMath.stepLivelyPatrol(
+                val next = BubbleOverlayMath.stepLivelyBehavior(
                     state = current,
                     dtSec = dt,
                     minX = minX,
                     maxX = maxX,
-                    speedPxPerSec = dp(LIVELY_WALK_SPEED_DP_PER_SEC).toFloat(),
-                    walkDurationSec = LIVELY_WALK_DURATION_SEC,
-                    pauseDurationSec = LIVELY_PAUSE_DURATION_SEC
+                    baseSpeedPxPerSec = dp(LIVELY_WALK_SPEED_DP_PER_SEC).toFloat(),
+                    maxTopRoamPx = dp(LIVELY_TOP_ROAM_DP).toFloat()
                 )
                 livelyPatrolState = next
 
+                val walkNorm = when (next.behavior) {
+                    LivelyBehavior.STROLL -> 1.0f
+                    LivelyBehavior.TROT -> 1.55f
+                    LivelyBehavior.HOP_STEP -> 1.25f
+                    LivelyBehavior.LOOK_AROUND,
+                    LivelyBehavior.SIT_REST,
+                    LivelyBehavior.NAP,
+                    LivelyBehavior.WAVE_GREET -> 0f
+                }
                 val targetYaw = if (next.isWalking) {
-                    if (next.direction >= 0) LIVELY_WALK_YAW_DEG else -LIVELY_WALK_YAW_DEG
+                    val yawMag = if (next.behavior == LivelyBehavior.TROT) {
+                        LIVELY_WALK_YAW_DEG + 6f
+                    } else {
+                        LIVELY_WALK_YAW_DEG
+                    }
+                    if (next.direction >= 0) yawMag else -yawMag
                 } else {
                     0f
                 }
-                bubbleController?.setWalkMotion(
-                    walkSpeedNorm = if (next.isWalking) 1f else 0f,
-                    targetYawDeg = targetYaw
+                bubbleController?.setLivelyBehavior(
+                    behavior = next.behavior,
+                    walkSpeedNorm = walkNorm,
+                    targetYawDeg = targetYaw,
+                    headLookYawDeg = next.lookYawDeg
                 )
 
                 val nextScreenX = next.xPx.roundToInt() - (bubbleView?.left ?: 0)
-                if (params.x != nextScreenX || params.y != topY) {
+                val nextScreenY = topY + next.yOffsetPx.roundToInt()
+                if (params.x != nextScreenX || params.y != nextScreenY) {
                     params.x = nextScreenX
-                    params.y = topY
+                    params.y = nextScreenY
                     runCatching { windowManager.updateViewLayout(container, params) }
                 }
             }
@@ -1223,50 +1276,70 @@ class FloatingOverlayService : Service() {
                     AssistantState.Idle -> {
                         stopBubblePulse()
                         updateBubbleMode(BubbleMode.IDLE)
-                        statusCard?.visibility = View.GONE
-                        actionRow?.visibility = View.GONE
                     }
                     is AssistantState.Listening -> {
                         startBubblePulseIfNeeded()
                         updateBubbleMode(BubbleMode.LISTENING)
-                        statusCard?.visibility = View.GONE
-                        actionRow?.visibility = View.GONE
                     }
                     is AssistantState.Thinking -> {
                         stopBubblePulse()
                         updateBubbleMode(BubbleMode.THINKING)
-                        statusCard?.visibility = View.GONE
-                        actionRow?.visibility = View.GONE
                     }
                     is AssistantState.AwaitingConfirmation -> {
                         stopBubblePulse()
                         updateBubbleMode(BubbleMode.AWAITING_CONFIRMATION)
-                        statusCard?.visibility = View.VISIBLE
-                        actionRow?.visibility = View.VISIBLE
-                        statusText?.text = state.confirmation.prompt
                     }
                     is AssistantState.Executing -> {
                         stopBubblePulse()
                         updateBubbleMode(BubbleMode.THINKING)
-                        statusCard?.visibility = View.GONE
-                        actionRow?.visibility = View.GONE
                     }
                     is AssistantState.Speaking -> {
                         startBubblePulseIfNeeded()
                         updateBubbleMode(BubbleMode.SPEAKING)
-                        statusCard?.visibility = View.GONE
-                        actionRow?.visibility = View.GONE
                     }
                     is AssistantState.Error -> {
                         stopBubblePulse()
                         updateBubbleMode(BubbleMode.ERROR)
-                        statusCard?.visibility = View.GONE
-                        actionRow?.visibility = View.GONE
                     }
                 }
+                applyStatusCardForState(state)
                 syncOverlayVisibility()
+                if (currentDisplayMode == BubbleDisplayMode.LIVELY && isOverlayVisible) {
+                    rootView?.post {
+                        if (currentDisplayMode == BubbleDisplayMode.LIVELY) {
+                            applyLivelyTopLayout()
+                        }
+                    }
+                }
             }
         }
+    }
+
+    private fun applyStatusCardForState(state: AssistantState) {
+        val card = statusCard ?: return
+        val tv = statusText ?: return
+        val actions = actionRow ?: return
+        val bg = statusCardBg
+
+        if (state is AssistantState.AwaitingConfirmation) {
+            bg?.apply {
+                setColor(Color.parseColor("#FAFFFFFF"))
+                cornerRadius = dp(18).toFloat()
+                setStroke(dp(1), Color.parseColor("#F59E0B"))
+            }
+            card.setPadding(dp(14), dp(10), dp(14), dp(10))
+            tv.maxLines = Int.MAX_VALUE
+            tv.ellipsize = null
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            tv.setTextColor(Color.parseColor("#0F172A"))
+            tv.text = state.confirmation.prompt
+            card.visibility = View.VISIBLE
+            actions.visibility = View.VISIBLE
+            return
+        }
+
+        actions.visibility = View.GONE
+        card.visibility = View.GONE
     }
 
     private fun updateBackdropHighlight(active: Boolean, touchable: Boolean = active) {
@@ -1383,11 +1456,10 @@ class FloatingOverlayService : Service() {
         private const val DEFAULT_BUBBLE_TOP_DP = 220
         private const val LIVELY_EDGE_MARGIN_DP = 8
         private const val LIVELY_TOP_MARGIN_DP = 2
+        private const val LIVELY_TOP_ROAM_DP = 14
         private const val LIVELY_PATROL_STEP_MS = 33L
         private const val LIVELY_WALK_SPEED_DP_PER_SEC = 34
-        private const val LIVELY_WALK_DURATION_SEC = 4.2f
-        private const val LIVELY_PAUSE_DURATION_SEC = 1.8f
-        private const val LIVELY_WALK_YAW_DEG = 62f
+        private const val LIVELY_WALK_YAW_DEG = 38f
         private const val ACTIVE_DIM_AMOUNT = 0.42f
 
         private val _isRunning = MutableStateFlow(false)

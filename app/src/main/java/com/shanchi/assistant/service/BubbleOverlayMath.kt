@@ -3,8 +3,12 @@ package com.shanchi.assistant.service
 import com.shanchi.assistant.core.model.AssistantConfig
 import com.shanchi.assistant.core.model.BubbleDisplayMode
 import com.shanchi.assistant.core.model.BubbleStyle
+import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.random.Random
 
 /**
  * Pure geometry and sizing calculations for [FloatingOverlayService].
@@ -36,7 +40,12 @@ object BubbleOverlayMath {
         val xPx: Float,
         val direction: Int = 1,
         val isWalking: Boolean = true,
-        val phaseRemainingSec: Float = 4.0f
+        val phaseRemainingSec: Float = 4.0f,
+        val behavior: LivelyBehavior = LivelyBehavior.STROLL,
+        val phaseDurationSec: Float = 4.0f,
+        val yOffsetPx: Float = 0f,
+        val lookYawDeg: Float = 0f,
+        val calmStreakCount: Int = 0
     )
 
     /**
@@ -167,6 +176,188 @@ object BubbleOverlayMath {
             isWalking = walking,
             phaseRemainingSec = remaining
         )
+    }
+
+    /**
+     * Advances the rich top-zone autonomous behavior state machine for [BubbleDisplayMode.LIVELY].
+     * Alternates organically among strolling, trotting, playful hopping, looking around,
+     * waving, sitting, and napping while keeping coordinates bounded inside the top track.
+     */
+    fun stepLivelyBehavior(
+        state: LivelyPatrolState,
+        dtSec: Float,
+        minX: Float,
+        maxX: Float,
+        baseSpeedPxPerSec: Float,
+        maxTopRoamPx: Float = 0f,
+        randomUnit: () -> Float = { Random.nextFloat() }
+    ): LivelyPatrolState {
+        if (maxX <= minX) {
+            return state.copy(
+                xPx = minX,
+                isWalking = false,
+                behavior = LivelyBehavior.SIT_REST,
+                yOffsetPx = 0f,
+                lookYawDeg = 0f,
+                phaseDurationSec = 2.4f,
+                phaseRemainingSec = 2.4f
+            )
+        }
+
+        val dt = dtSec.coerceIn(0f, 0.25f)
+        var dir = if (state.direction >= 0) 1 else -1
+        var x = state.xPx.coerceIn(minX, maxX)
+        var behavior = state.behavior
+        var duration = max(0.2f, state.phaseDurationSec)
+        var remaining = state.phaseRemainingSec - dt
+        var calmStreak = state.calmStreakCount
+
+        val speedMultiplier = when (behavior) {
+            LivelyBehavior.STROLL -> 1.0f
+            LivelyBehavior.TROT -> 1.75f
+            LivelyBehavior.HOP_STEP -> 1.35f
+            LivelyBehavior.LOOK_AROUND,
+            LivelyBehavior.SIT_REST,
+            LivelyBehavior.NAP,
+            LivelyBehavior.WAVE_GREET -> 0f
+        }
+
+        val moving = speedMultiplier > 0f
+        if (moving) {
+            x += dir * baseSpeedPxPerSec * speedMultiplier * dt
+            if (x <= minX) {
+                x = minX
+                dir = 1
+            } else if (x >= maxX) {
+                x = maxX
+                dir = -1
+            }
+        }
+
+        if (remaining <= 0f) {
+            val rBehavior = randomUnit().coerceIn(0f, 0.9999f)
+            val rDuration = randomUnit().coerceIn(0f, 0.9999f)
+            val rDir = randomUnit().coerceIn(0f, 0.9999f)
+
+            val nextBehavior = pickNextLivelyBehavior(
+                current = behavior,
+                calmStreakCount = calmStreak,
+                r = rBehavior
+            )
+            calmStreak = when (nextBehavior) {
+                LivelyBehavior.SIT_REST, LivelyBehavior.LOOK_AROUND -> calmStreak + 1
+                LivelyBehavior.NAP -> 0
+                else -> 0
+            }
+            if (nextBehavior == LivelyBehavior.STROLL || nextBehavior == LivelyBehavior.TROT) {
+                if (x <= minX + 4f) {
+                    dir = 1
+                } else if (x >= maxX - 4f) {
+                    dir = -1
+                } else if (behavior == LivelyBehavior.LOOK_AROUND && rDir < 0.48f) {
+                    dir = -dir
+                }
+            }
+            behavior = nextBehavior
+            duration = durationForLivelyBehavior(nextBehavior, rDuration)
+            remaining = duration
+        }
+
+        val progress = (1f - (remaining / duration)).coerceIn(0f, 1f)
+        val yOffset = if (behavior == LivelyBehavior.HOP_STEP && maxTopRoamPx > 0f) {
+            abs(sin(progress * 2f * PI.toFloat())) * maxTopRoamPx
+        } else {
+            0f
+        }
+        val lookYaw = when (behavior) {
+            LivelyBehavior.LOOK_AROUND -> sin(progress * 2f * PI.toFloat()) * 32f
+            LivelyBehavior.STROLL -> sin(progress * PI.toFloat()) * 8f
+            else -> 0f
+        }
+        val walkingNow = behavior == LivelyBehavior.STROLL ||
+            behavior == LivelyBehavior.TROT ||
+            behavior == LivelyBehavior.HOP_STEP
+
+        return LivelyPatrolState(
+            xPx = x,
+            direction = dir,
+            isWalking = walkingNow,
+            phaseRemainingSec = remaining,
+            behavior = behavior,
+            phaseDurationSec = duration,
+            yOffsetPx = yOffset,
+            lookYawDeg = lookYaw,
+            calmStreakCount = calmStreak
+        )
+    }
+
+    /**
+     * Immediately wakes a resting or napping mascot into an attentive look-around state
+     * when touched or when a conversation starts.
+     */
+    fun wakeLivelyState(state: LivelyPatrolState): LivelyPatrolState =
+        state.copy(
+            isWalking = false,
+            behavior = LivelyBehavior.LOOK_AROUND,
+            phaseDurationSec = 1.6f,
+            phaseRemainingSec = 1.6f,
+            yOffsetPx = 0f,
+            lookYawDeg = 0f,
+            calmStreakCount = 0
+        )
+
+    private fun pickNextLivelyBehavior(
+        current: LivelyBehavior,
+        calmStreakCount: Int,
+        r: Float
+    ): LivelyBehavior = when (current) {
+        LivelyBehavior.STROLL -> when {
+            r < 0.36f -> LivelyBehavior.LOOK_AROUND
+            r < 0.58f -> LivelyBehavior.TROT
+            r < 0.76f -> LivelyBehavior.HOP_STEP
+            r < 0.90f -> LivelyBehavior.SIT_REST
+            else -> LivelyBehavior.WAVE_GREET
+        }
+        LivelyBehavior.TROT -> when {
+            r < 0.38f -> LivelyBehavior.HOP_STEP
+            r < 0.78f -> LivelyBehavior.LOOK_AROUND
+            else -> LivelyBehavior.STROLL
+        }
+        LivelyBehavior.HOP_STEP -> when {
+            r < 0.55f -> LivelyBehavior.STROLL
+            r < 0.80f -> LivelyBehavior.LOOK_AROUND
+            else -> LivelyBehavior.WAVE_GREET
+        }
+        LivelyBehavior.LOOK_AROUND -> when {
+            r < 0.44f -> LivelyBehavior.STROLL
+            r < 0.64f -> LivelyBehavior.TROT
+            r < 0.84f -> LivelyBehavior.SIT_REST
+            else -> LivelyBehavior.WAVE_GREET
+        }
+        LivelyBehavior.WAVE_GREET -> when {
+            r < 0.68f -> LivelyBehavior.STROLL
+            else -> LivelyBehavior.HOP_STEP
+        }
+        LivelyBehavior.SIT_REST -> when {
+            calmStreakCount >= 1 && r < 0.55f -> LivelyBehavior.NAP
+            r < 0.58f -> LivelyBehavior.STROLL
+            r < 0.80f -> LivelyBehavior.LOOK_AROUND
+            else -> LivelyBehavior.HOP_STEP
+        }
+        LivelyBehavior.NAP -> when {
+            r < 0.65f -> LivelyBehavior.LOOK_AROUND
+            else -> LivelyBehavior.STROLL
+        }
+    }
+
+    private fun durationForLivelyBehavior(behavior: LivelyBehavior, r: Float): Float = when (behavior) {
+        LivelyBehavior.STROLL -> 2.8f + r * 2.4f
+        LivelyBehavior.TROT -> 1.8f + r * 1.4f
+        LivelyBehavior.HOP_STEP -> 1.2f + r * 0.6f
+        LivelyBehavior.LOOK_AROUND -> 1.9f + r * 1.1f
+        LivelyBehavior.SIT_REST -> 2.2f + r * 1.6f
+        LivelyBehavior.NAP -> 4.2f + r * 2.6f
+        LivelyBehavior.WAVE_GREET -> 1.7f + r * 0.7f
     }
 
     fun clampDragX(
