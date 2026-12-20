@@ -304,6 +304,22 @@ class MainActivity : ComponentActivity() {
                                         }
                                     }
                                 },
+                                onSelectBubbleDisplayMode = { mode ->
+                                    scope.launch {
+                                        container.settingsRepository.updateConfig {
+                                            it.copy(bubbleDisplayMode = mode)
+                                        }
+                                    }
+                                },
+                                onChangeBubbleSizeScale = { scale ->
+                                    scope.launch {
+                                        container.settingsRepository.updateConfig {
+                                            it.copy(
+                                                bubbleSizeScale = AssistantConfig.clampBubbleSizeScale(scale)
+                                            )
+                                        }
+                                    }
+                                },
                                 onPreviewWakeSound = { style ->
                                     scope.launch {
                                         container.wakeWordBeepPlayer.playWakeBeep(style)

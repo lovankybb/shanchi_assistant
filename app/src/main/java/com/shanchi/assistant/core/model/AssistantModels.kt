@@ -47,6 +47,21 @@ enum class BubbleStyle(val label: String) {
     SIRI_ORB("Quả cầu ánh sáng")
 }
 
+enum class BubbleDisplayMode(val label: String, val description: String) {
+    DEFAULT(
+        "Mặc định",
+        "Ẩn khi chờ, hiện giữa đáy màn hình kèm làm mờ nền khi được đánh thức"
+    ),
+    BUBBLE(
+        "Bong bóng",
+        "Nổi sát cạnh ngoài ứng dụng, kéo thả tự bám cạnh, tùy chỉnh kích thước"
+    ),
+    LIVELY(
+        "Sống động",
+        "Linh vật 3D đi lại ở đầu màn hình (ngang & dọc), tự dừng lại khi trò chuyện"
+    )
+}
+
 enum class MemorySessionTimeout(val label: String, val durationMs: Long) {
     MINUTES_15("15 phút", 15 * 60_000L),
     HOUR_1("1 giờ", 60 * 60_000L),
@@ -118,6 +133,8 @@ data class AssistantConfig(
     val commandMaxDurationMs: Long = DEFAULT_COMMAND_MAX_DURATION_MS,
     val commandNoSpeechTimeoutMs: Long = DEFAULT_COMMAND_NO_SPEECH_MS,
     val bubbleStyle: BubbleStyle = BubbleStyle.CORGI,
+    val bubbleDisplayMode: BubbleDisplayMode = BubbleDisplayMode.DEFAULT,
+    val bubbleSizeScale: Float = DEFAULT_BUBBLE_SIZE_SCALE,
     val conversationMemoryEnabled: Boolean = true,
     val memorySessionTimeout: MemorySessionTimeout = MemorySessionTimeout.MINUTES_15,
     val continuousFollowUpEnabled: Boolean = true,
@@ -136,11 +153,16 @@ data class AssistantConfig(
         const val DEFAULT_COMMAND_MAX_DURATION_MS = 15_000L
         const val DEFAULT_COMMAND_NO_SPEECH_MS = 5_000L
         const val DEFAULT_WAKE_MIN_AUDIO_PEAK = 250
+        const val MIN_BUBBLE_SIZE_SCALE = 0.30f
+        const val MAX_BUBBLE_SIZE_SCALE = 1.00f
+        const val DEFAULT_BUBBLE_SIZE_SCALE = 0.67f
 
         fun clampSilenceTimeoutMs(value: Long): Long = value.coerceIn(1_000L, 4_000L)
         fun clampMaxDurationMs(value: Long): Long = value.coerceIn(5_000L, 30_000L)
         fun clampNoSpeechTimeoutMs(value: Long): Long = value.coerceIn(3_000L, 10_000L)
         fun clampWakeMinAudioPeak(value: Int): Int = value.coerceIn(100, 3_000)
+        fun clampBubbleSizeScale(value: Float): Float =
+            value.coerceIn(MIN_BUBBLE_SIZE_SCALE, MAX_BUBBLE_SIZE_SCALE)
 
         fun normalizeGeminiModel(raw: String?): String {
             val trimmed = raw?.trim().orEmpty()

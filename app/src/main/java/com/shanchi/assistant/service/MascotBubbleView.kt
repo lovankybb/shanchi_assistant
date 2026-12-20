@@ -576,7 +576,7 @@ open class MascotBubbleView @JvmOverloads constructor(
         val rx = bounds.width() * eye.normRx
         val ry = bounds.height() * eye.normRy
 
-        if (blink < 0.65f) {
+        if (currentStyle != BubbleStyle.IGUANA && blink < 0.65f) {
             val openVisibility = (1f - blink / 0.65f).coerceIn(0f, 1f)
             val twinkleBoost = 1f + listeningWeight * (0.25f + 0.25f * sin(timeSec * 6f))
             val dotR = rx * 0.21f * twinkleBoost
@@ -814,7 +814,7 @@ open class MascotBubbleView @JvmOverloads constructor(
             cheekRightX = 0.755f,
             cheekRightY = 0.375f,
             blushColor = Color.rgb(255, 143, 168),
-            mouthCx = 0.5250f,
+            mouthCx = 0.5000f,
             mouthCy = 0.3411f,
             mouthRx = 0.088f,
             mouthRy = 0.055f,

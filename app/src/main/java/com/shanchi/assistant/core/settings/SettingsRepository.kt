@@ -5,12 +5,14 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.shanchi.assistant.BuildConfig
 import com.shanchi.assistant.core.model.AssistantConfig
+import com.shanchi.assistant.core.model.BubbleDisplayMode
 import com.shanchi.assistant.core.model.BubbleStyle
 import com.shanchi.assistant.core.model.LlmProviderType
 import com.shanchi.assistant.core.model.MemorySessionTimeout
@@ -48,6 +50,8 @@ class SettingsRepository(private val context: Context) {
         val COMMAND_MAX_DURATION_MS = longPreferencesKey("command_max_duration_ms")
         val COMMAND_NO_SPEECH_TIMEOUT_MS = longPreferencesKey("command_no_speech_timeout_ms")
         val BUBBLE_STYLE = stringPreferencesKey("bubble_style")
+        val BUBBLE_DISPLAY_MODE = stringPreferencesKey("bubble_display_mode")
+        val BUBBLE_SIZE_SCALE = floatPreferencesKey("bubble_size_scale")
         val CONVERSATION_MEMORY_ENABLED = booleanPreferencesKey("conversation_memory_enabled")
         val MEMORY_SESSION_TIMEOUT = stringPreferencesKey("memory_session_timeout")
         val CONTINUOUS_FOLLOW_UP_ENABLED = booleanPreferencesKey("continuous_follow_up_enabled")
@@ -80,6 +84,14 @@ class SettingsRepository(private val context: Context) {
             ?.let { runCatching { BubbleStyle.valueOf(it) }.getOrNull() }
             ?: BubbleStyle.CORGI
 
+        val bubbleDisplayMode = prefs[Keys.BUBBLE_DISPLAY_MODE]
+            ?.let { runCatching { BubbleDisplayMode.valueOf(it) }.getOrNull() }
+            ?: BubbleDisplayMode.DEFAULT
+
+        val bubbleSizeScale = AssistantConfig.clampBubbleSizeScale(
+            prefs[Keys.BUBBLE_SIZE_SCALE] ?: AssistantConfig.DEFAULT_BUBBLE_SIZE_SCALE
+        )
+
         val memorySessionTimeout = prefs[Keys.MEMORY_SESSION_TIMEOUT]
             ?.let { runCatching { MemorySessionTimeout.valueOf(it) }.getOrNull() }
             ?: MemorySessionTimeout.MINUTES_15
@@ -111,6 +123,8 @@ class SettingsRepository(private val context: Context) {
                 prefs[Keys.COMMAND_NO_SPEECH_TIMEOUT_MS] ?: AssistantConfig.DEFAULT_COMMAND_NO_SPEECH_MS
             ),
             bubbleStyle = bubbleStyle,
+            bubbleDisplayMode = bubbleDisplayMode,
+            bubbleSizeScale = bubbleSizeScale,
             conversationMemoryEnabled = prefs[Keys.CONVERSATION_MEMORY_ENABLED] ?: true,
             memorySessionTimeout = memorySessionTimeout,
             continuousFollowUpEnabled = prefs[Keys.CONTINUOUS_FOLLOW_UP_ENABLED] ?: true,
@@ -147,6 +161,8 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.COMMAND_MAX_DURATION_MS] = AssistantConfig.clampMaxDurationMs(updated.commandMaxDurationMs)
             prefs[Keys.COMMAND_NO_SPEECH_TIMEOUT_MS] = AssistantConfig.clampNoSpeechTimeoutMs(updated.commandNoSpeechTimeoutMs)
             prefs[Keys.BUBBLE_STYLE] = updated.bubbleStyle.name
+            prefs[Keys.BUBBLE_DISPLAY_MODE] = updated.bubbleDisplayMode.name
+            prefs[Keys.BUBBLE_SIZE_SCALE] = AssistantConfig.clampBubbleSizeScale(updated.bubbleSizeScale)
             prefs[Keys.CONVERSATION_MEMORY_ENABLED] = updated.conversationMemoryEnabled
             prefs[Keys.MEMORY_SESSION_TIMEOUT] = updated.memorySessionTimeout.name
             prefs[Keys.CONTINUOUS_FOLLOW_UP_ENABLED] = updated.continuousFollowUpEnabled

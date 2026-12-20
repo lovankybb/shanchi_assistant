@@ -26,4 +26,7 @@ interface AssistantBubbleController {
 
     /** Optional playful reaction on single tap (hop, wink, sparkle). */
     fun triggerHappyReaction() {}
+
+    /** Optional 3D locomotion control for top-roaming lively mascots. */
+    fun setWalkMotion(walkSpeedNorm: Float, targetYawDeg: Float) {}
 }

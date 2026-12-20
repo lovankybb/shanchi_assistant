@@ -61,10 +61,12 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,6 +78,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.shanchi.assistant.brain.llm.GeminiHttpHelper
 import com.shanchi.assistant.core.model.AssistantConfig
+import com.shanchi.assistant.core.model.BubbleDisplayMode
 import com.shanchi.assistant.core.model.BubbleStyle
 import com.shanchi.assistant.core.model.LlmProviderType
 import com.shanchi.assistant.core.model.MemorySessionTimeout
@@ -85,8 +88,10 @@ import com.shanchi.assistant.core.model.WakeWordModelMode
 import com.shanchi.assistant.core.permissions.PermissionStatus
 import com.shanchi.assistant.service.AssistantBubbleController
 import com.shanchi.assistant.service.BubbleMode
+import com.shanchi.assistant.service.BubbleOverlayMath
 import com.shanchi.assistant.service.GeminiSiriBubbleView
 import com.shanchi.assistant.service.MascotBubbleView
+import com.shanchi.assistant.service.threed.Mascot3DTextureView
 import com.shanchi.assistant.ui.permissions.PermissionsChecklistCard
 import com.shanchi.assistant.ui.theme.ShanchiColors
 import com.shanchi.assistant.voice.SpeechServiceInfo
@@ -120,6 +125,8 @@ fun SettingsScreen(
     resetToRootKey: Int = 0,
     onToggleOverlay: (Boolean) -> Unit,
     onSelectBubbleStyle: (BubbleStyle) -> Unit,
+    onSelectBubbleDisplayMode: (BubbleDisplayMode) -> Unit,
+    onChangeBubbleSizeScale: (Float) -> Unit,
     onPreviewWakeSound: (BubbleStyle) -> Unit,
     onToggleWakeWord: (Boolean) -> Unit,
     onDownloadModel: (WakeWordModelLang) -> Unit,
@@ -163,6 +170,8 @@ fun SettingsScreen(
     var commandSilenceTimeoutMs by remember { mutableLongStateOf(config.commandSilenceTimeoutMs) }
     var commandMaxDurationMs by remember { mutableLongStateOf(config.commandMaxDurationMs) }
     var bubbleStyle by remember { mutableStateOf(config.bubbleStyle) }
+    var bubbleDisplayMode by remember { mutableStateOf(config.bubbleDisplayMode) }
+    var bubbleSizeScale by remember { mutableFloatStateOf(config.bubbleSizeScale) }
     var conversationMemoryEnabled by remember { mutableStateOf(config.conversationMemoryEnabled) }
     var memorySessionTimeout by remember { mutableStateOf(config.memorySessionTimeout) }
     var continuousFollowUpEnabled by remember { mutableStateOf(config.continuousFollowUpEnabled) }
@@ -193,6 +202,8 @@ fun SettingsScreen(
         sttMode = config.sttMode
         ttsEnabled = config.ttsEnabled
         bubbleStyle = config.bubbleStyle
+        bubbleDisplayMode = config.bubbleDisplayMode
+        bubbleSizeScale = config.bubbleSizeScale
         if (!hasUnsavedEdits) {
             providerType = config.providerType
             geminiApiKey = config.geminiApiKey
@@ -322,6 +333,8 @@ fun SettingsScreen(
                 commandMaxDurationMs = AssistantConfig.clampMaxDurationMs(commandMaxDurationMs),
                 commandNoSpeechTimeoutMs = config.commandNoSpeechTimeoutMs,
                 bubbleStyle = bubbleStyle,
+                bubbleDisplayMode = bubbleDisplayMode,
+                bubbleSizeScale = AssistantConfig.clampBubbleSizeScale(bubbleSizeScale),
                 conversationMemoryEnabled = conversationMemoryEnabled,
                 memorySessionTimeout = memorySessionTimeout,
                 continuousFollowUpEnabled = continuousFollowUpEnabled,
@@ -478,18 +491,50 @@ fun SettingsScreen(
                                 SettingsSectionCard {
                                     SettingSwitchRow(
                                         title = "Bong bóng nổi",
-                                        subtitle = if (bubbleStyle != BubbleStyle.SIRI_ORB) {
-                                            "Trợ lý ${bubbleStyle.label} ẩn ở trạng thái chờ và hiện giữa đáy màn hình khi được đánh thức"
-                                        } else {
-                                            "Quả cầu ẩn ở trạng thái chờ và hiện giữa đáy màn hình khi được đánh thức"
+                                        subtitle = when (bubbleDisplayMode) {
+                                            BubbleDisplayMode.DEFAULT -> if (bubbleStyle != BubbleStyle.SIRI_ORB) {
+                                                "Trợ lý ${bubbleStyle.label} ẩn ở trạng thái chờ và hiện giữa đáy màn hình khi được đánh thức"
+                                            } else {
+                                                "Quả cầu ẩn ở trạng thái chờ và hiện giữa đáy màn hình khi được đánh thức"
+                                            }
+                                            BubbleDisplayMode.BUBBLE -> if (bubbleStyle != BubbleStyle.SIRI_ORB) {
+                                                "Trợ lý ${bubbleStyle.label} nổi sát cạnh ngoài ứng dụng, tự ẩn khi vào app"
+                                            } else {
+                                                "Quả cầu nổi sát cạnh ngoài ứng dụng, tự ẩn khi vào app"
+                                            }
+                                            BubbleDisplayMode.LIVELY -> if (bubbleStyle != BubbleStyle.SIRI_ORB) {
+                                                "Linh vật ${bubbleStyle.label} 3D đi lại ở đầu màn hình, dừng lại khi trò chuyện"
+                                            } else {
+                                                "Quả cầu ánh sáng 3D trôi ở đầu màn hình, dừng lại khi trò chuyện"
+                                            }
                                         },
                                         checked = overlayRunning,
                                         switchColors = switchColors,
                                         onCheckedChange = onToggleOverlay
                                     )
 
+                                    BubbleDisplayModeSection(
+                                        selectedMode = bubbleDisplayMode,
+                                        selectedStyle = bubbleStyle,
+                                        sizeScale = bubbleSizeScale,
+                                        sliderColors = sliderColors,
+                                        onSelectMode = { nextMode ->
+                                            bubbleDisplayMode = nextMode
+                                            onSelectBubbleDisplayMode(nextMode)
+                                        },
+                                        onSizeScaleChange = { nextScale ->
+                                            bubbleSizeScale = AssistantConfig.clampBubbleSizeScale(nextScale)
+                                        },
+                                        onSizeScaleCommit = { committedScale ->
+                                            val clamped = AssistantConfig.clampBubbleSizeScale(committedScale)
+                                            bubbleSizeScale = clamped
+                                            onChangeBubbleSizeScale(clamped)
+                                        }
+                                    )
+
                                     BubbleStylePreviewCard(
                                         selectedStyle = bubbleStyle,
+                                        displayMode = bubbleDisplayMode,
                                         onSelectStyle = { nextStyle ->
                                             bubbleStyle = nextStyle
                                             onSelectBubbleStyle(nextStyle)
@@ -776,7 +821,9 @@ fun SettingsScreen(
                                                         commandSilenceTimeoutMs = AssistantConfig.clampSilenceTimeoutMs(commandSilenceTimeoutMs),
                                                         commandMaxDurationMs = AssistantConfig.clampMaxDurationMs(commandMaxDurationMs),
                                                         commandNoSpeechTimeoutMs = config.commandNoSpeechTimeoutMs,
-                                                        bubbleStyle = bubbleStyle
+                                                        bubbleStyle = bubbleStyle,
+                                                        bubbleDisplayMode = bubbleDisplayMode,
+                                                        bubbleSizeScale = AssistantConfig.clampBubbleSizeScale(bubbleSizeScale)
                                                     )
                                                     scope.launch {
                                                         val res = onTestTts(draftConfig)
@@ -1598,15 +1645,23 @@ private fun WakeWordModelRow(
 @Composable
 private fun BubbleStylePreviewCard(
     selectedStyle: BubbleStyle,
+    displayMode: BubbleDisplayMode,
     onSelectStyle: (BubbleStyle) -> Unit,
     onPreviewWakeSound: (BubbleStyle) -> Unit
 ) {
     var previewMode by remember { mutableStateOf(BubbleMode.IDLE) }
     var activeBubbleView by remember { mutableStateOf<AssistantBubbleController?>(null) }
 
-    LaunchedEffect(previewMode, activeBubbleView) {
+    LaunchedEffect(previewMode, activeBubbleView, displayMode) {
         val controller = activeBubbleView ?: return@LaunchedEffect
         controller.setBubbleMode(previewMode)
+        if (displayMode == BubbleDisplayMode.LIVELY) {
+            if (previewMode == BubbleMode.IDLE) {
+                controller.setWalkMotion(walkSpeedNorm = 0.65f, targetYawDeg = 28f)
+            } else {
+                controller.setWalkMotion(walkSpeedNorm = 0f, targetYawDeg = 0f)
+            }
+        }
         if (previewMode == BubbleMode.LISTENING) {
             var tick = 0f
             while (true) {
@@ -1637,11 +1692,32 @@ private fun BubbleStylePreviewCard(
             ) {
                 Surface(
                     shape = RoundedCornerShape(18.dp),
-                    color = Color.White,
+                    color = if (displayMode == BubbleDisplayMode.LIVELY) {
+                        ShanchiColors.SkyBlueMist.copy(alpha = 0.65f)
+                    } else {
+                        Color.White
+                    },
                     border = BorderStroke(1.dp, ShanchiColors.BorderSoft),
                     modifier = Modifier.size(84.dp)
                 ) {
-                    if (selectedStyle != BubbleStyle.SIRI_ORB) {
+                    if (displayMode == BubbleDisplayMode.LIVELY) {
+                        AndroidView(
+                            factory = { ctx ->
+                                Mascot3DTextureView(ctx, selectedStyle).apply {
+                                    setBubbleMode(previewMode)
+                                    setOnClickListener { triggerHappyReaction() }
+                                    activeBubbleView = this
+                                }
+                            },
+                            update = { view ->
+                                activeBubbleView = view
+                                view.setMascotStyle(selectedStyle)
+                                view.setBubbleMode(previewMode)
+                            },
+                            onRelease = { it.stopAnimation() },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else if (selectedStyle != BubbleStyle.SIRI_ORB) {
                         AndroidView(
                             factory = { ctx ->
                                 MascotBubbleView(ctx, selectedStyle).apply {
@@ -1686,10 +1762,14 @@ private fun BubbleStylePreviewCard(
                         color = ShanchiColors.TextPrimary
                     )
                     Text(
-                        text = if (selectedStyle != BubbleStyle.SIRI_ORB) {
-                            "Chạm vào ${selectedStyle.label} để xem biểu cảm vui nhộn"
-                        } else {
-                            "Quả cầu ánh sáng đa sắc"
+                        text = when {
+                            displayMode == BubbleDisplayMode.LIVELY && selectedStyle != BubbleStyle.SIRI_ORB ->
+                                "Xem trước ${selectedStyle.label} 3D, chạm để xem biểu cảm"
+                            displayMode == BubbleDisplayMode.LIVELY ->
+                                "Quả cầu ánh sáng 3D đa sắc"
+                            selectedStyle != BubbleStyle.SIRI_ORB ->
+                                "Chạm vào ${selectedStyle.label} để xem biểu cảm vui nhộn"
+                            else -> "Quả cầu ánh sáng đa sắc"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = ShanchiColors.TextSecondary
@@ -1751,6 +1831,116 @@ private fun BubbleStylePreviewCard(
                     text = "Nghe tiếng",
                     style = MaterialTheme.typography.labelMedium,
                     color = ShanchiColors.SkyBlueDeep
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BubbleDisplayModeSection(
+    selectedMode: BubbleDisplayMode,
+    selectedStyle: BubbleStyle,
+    sizeScale: Float,
+    sliderColors: androidx.compose.material3.SliderColors,
+    onSelectMode: (BubbleDisplayMode) -> Unit,
+    onSizeScaleChange: (Float) -> Unit,
+    onSizeScaleCommit: (Float) -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = ShanchiColors.SurfaceSubtle,
+        border = BorderStroke(1.dp, ShanchiColors.BorderSoft),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "Kiểu hiển thị bong bóng",
+                style = MaterialTheme.typography.labelLarge,
+                color = ShanchiColors.TextPrimary
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                BubbleDisplayMode.entries.forEach { mode ->
+                    FilterChip(
+                        selected = selectedMode == mode,
+                        onClick = { onSelectMode(mode) },
+                        label = {
+                            Text(mode.label, style = MaterialTheme.typography.labelSmall)
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = ShanchiColors.SkyBlue,
+                            selectedLabelColor = Color.White
+                        )
+                    )
+                }
+            }
+            Text(
+                text = selectedMode.description,
+                style = MaterialTheme.typography.bodySmall,
+                color = ShanchiColors.TextSecondary
+            )
+
+            if (selectedMode != BubbleDisplayMode.DEFAULT) {
+                HorizontalDivider(color = ShanchiColors.BorderSoft)
+                val clampedScale = AssistantConfig.clampBubbleSizeScale(sizeScale)
+                val percent = (clampedScale * 100f).roundToInt()
+                val sizeDp = BubbleOverlayMath.bubbleSizeDp(
+                    displayMode = selectedMode,
+                    style = selectedStyle,
+                    sizeScale = clampedScale
+                )
+                val isDefaultScale = kotlin.math.abs(
+                    clampedScale - AssistantConfig.DEFAULT_BUBBLE_SIZE_SCALE
+                ) < 0.015f
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Kích thước bong bóng",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = ShanchiColors.TextPrimary
+                        )
+                        Text(
+                            text = "$percent% kích thước hiện tại ($sizeDp dp)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = ShanchiColors.SkyBlueDeep
+                        )
+                    }
+                    if (!isDefaultScale) {
+                        TextButton(
+                            onClick = {
+                                onSizeScaleCommit(AssistantConfig.DEFAULT_BUBBLE_SIZE_SCALE)
+                            },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = "Mặc định",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ShanchiColors.SkyBlueDeep
+                            )
+                        }
+                    }
+                }
+
+                val latestScale by rememberUpdatedState(clampedScale)
+                Slider(
+                    value = clampedScale,
+                    onValueChange = { next ->
+                        onSizeScaleChange(next)
+                    },
+                    onValueChangeFinished = {
+                        onSizeScaleCommit(latestScale)
+                    },
+                    valueRange = AssistantConfig.MIN_BUBBLE_SIZE_SCALE..AssistantConfig.MAX_BUBBLE_SIZE_SCALE,
+                    colors = sliderColors
                 )
             }
         }
