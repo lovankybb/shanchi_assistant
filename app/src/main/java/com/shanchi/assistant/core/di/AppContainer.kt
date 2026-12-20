@@ -6,6 +6,7 @@ import com.shanchi.assistant.brain.AssistantOrchestrator
 import com.shanchi.assistant.brain.FastLocalRouter
 import com.shanchi.assistant.brain.SafetyGate
 import com.shanchi.assistant.brain.llm.LlmContext
+import com.shanchi.assistant.brain.llm.ModelSearchService
 import com.shanchi.assistant.brain.memory.ConversationHistoryStore
 import com.shanchi.assistant.core.permissions.PermissionHelper
 import com.shanchi.assistant.core.settings.SettingsRepository
@@ -36,11 +37,16 @@ class AppContainer(context: Context) {
     val intentExecutor = IntentExecutor(appContext)
     val systemControlExecutor = SystemControlExecutor(appContext)
 
+    val modelSearchService = ModelSearchService(
+        configProvider = { settingsRepository.currentConfig() }
+    )
+
     val toolRegistry = ToolRegistry(
         CoreTools.createAll(
             appCatalog = appCatalog,
             intentExecutor = intentExecutor,
-            systemExecutor = systemControlExecutor
+            systemExecutor = systemControlExecutor,
+            modelSearchService = modelSearchService
         )
     )
 

@@ -31,6 +31,7 @@ object SystemPromptBuilder {
             - Với cuộc gọi điện thoại: mặc định `directCall=false` (chỉ mở trình quay số) trừ khi người dùng nói rõ "gọi thẳng" hoặc "gọi ngay".
             - Với tin nhắn SMS: chỉ dùng `draft_sms` để soạn sẵn tin nhắn.
             - Nếu người dùng chỉ hỏi đáp thông thường (không cần điều khiển thiết bị), trả lời ngắn gọn bằng văn bản hoặc gọi `speak_reply`.
+            - Với các yêu cầu tìm kiếm, tra cứu thông tin, hỏi kiến thức, thời tiết, tin tức ("tìm kiếm ...", "google ...", "search ..."): KHÔNG mở trình duyệt hay bảo Sếp tự mở trình duyệt. Hãy trả lời trực tiếp ngắn gọn từ kiến thức của mô hình, hoặc gọi `web_search` để tra cứu trực tiếp qua mô hình và trả kết quả ngay trong hội thoại.
             - Không bịa tên ứng dụng không có trong máy; nếu không chắc tên app, truyền tên gần đúng nhất.
         """.trimIndent()
     }

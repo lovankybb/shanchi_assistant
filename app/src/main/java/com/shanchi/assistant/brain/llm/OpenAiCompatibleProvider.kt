@@ -67,38 +67,18 @@ class OpenAiCompatibleProvider(
             put("tool_choice", "auto")
         }
 
-        val normalizedBase = baseUrl.trimEnd('/')
-        val url = if (normalizedBase.endsWith("/chat/completions")) {
-            normalizedBase
-        } else {
-            "$normalizedBase/chat/completions"
-        }
-
-        val request = Request.Builder()
-            .url(url)
-            .header("Authorization", "Bearer $apiKey")
-            .post(requestBodyJson.toString().toRequestBody(JSON_MEDIA_TYPE))
-            .build()
+        val url = resolveChatCompletionsUrl(baseUrl)
 
         return withContext(Dispatchers.IO) {
-            try {
-                client.newCall(request).execute().use { response ->
-                    val body = response.body?.string().orEmpty()
-                    if (!response.isSuccessful) {
-                        val hint = when (response.code) {
-                            401, 403 -> "API Key không hợp lệ hoặc bị từ chối."
-                            429 -> "Đã vượt giới hạn gọi API (429)."
-                            else -> "Lỗi LLM API (HTTP ${response.code})."
-                        }
-                        return@withContext LlmPlanResult.Failure(hint)
-                    }
-                    parseResponse(body, json)
-                }
-            } catch (_: IOException) {
-                LlmPlanResult.Failure("Không kết nối được tới server LLM. Kiểm tra mạng hoặc Base URL nhé.")
-            } catch (t: Throwable) {
-                LlmPlanResult.Failure("Lỗi xử lý phản hồi LLM: ${t.message ?: "không xác định"}.")
-            }
+            executeChatCompletions(
+                baseUrl = url,
+                apiKey = apiKey,
+                bodyJson = requestBodyJson,
+                client = client
+            ).fold(
+                onSuccess = { body -> parseResponse(body, json) },
+                onFailure = { err -> LlmPlanResult.Failure(err.message ?: "Lỗi gọi LLM API.") }
+            )
         }
     }
 
@@ -109,6 +89,48 @@ class OpenAiCompatibleProvider(
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(25, TimeUnit.SECONDS)
             .build()
+
+        fun resolveChatCompletionsUrl(baseUrl: String): String {
+            val normalizedBase = baseUrl.trimEnd('/')
+            return if (normalizedBase.endsWith("/chat/completions")) {
+                normalizedBase
+            } else {
+                "$normalizedBase/chat/completions"
+            }
+        }
+
+        fun executeChatCompletions(
+            baseUrl: String,
+            apiKey: String,
+            bodyJson: kotlinx.serialization.json.JsonObject,
+            client: OkHttpClient = defaultHttpClient()
+        ): Result<String> {
+            val url = resolveChatCompletionsUrl(baseUrl)
+            val request = Request.Builder()
+                .url(url)
+                .header("Authorization", "Bearer ${apiKey.trim()}")
+                .post(bodyJson.toString().toRequestBody(JSON_MEDIA_TYPE))
+                .build()
+
+            return try {
+                client.newCall(request).execute().use { response ->
+                    val body = response.body?.string().orEmpty()
+                    if (!response.isSuccessful) {
+                        val hint = when (response.code) {
+                            401, 403 -> "API Key không hợp lệ hoặc bị từ chối."
+                            429 -> "Đã vượt giới hạn gọi API (429)."
+                            else -> "Lỗi LLM API (HTTP ${response.code})."
+                        }
+                        return Result.failure(IllegalStateException(hint))
+                    }
+                    Result.success(body)
+                }
+            } catch (_: IOException) {
+                Result.failure(IOException("Không kết nối được tới server LLM. Kiểm tra mạng hoặc Base URL nhé."))
+            } catch (t: Throwable) {
+                Result.failure(IllegalStateException("Lỗi xử lý phản hồi LLM: ${t.message ?: "không xác định"}."))
+            }
+        }
 
         fun parseResponse(rawJson: String, json: Json = Json { ignoreUnknownKeys = true }): LlmPlanResult {
             val root = runCatching { json.parseToJsonElement(rawJson).jsonObject }.getOrNull()

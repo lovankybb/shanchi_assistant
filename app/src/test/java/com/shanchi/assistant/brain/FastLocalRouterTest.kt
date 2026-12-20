@@ -65,14 +65,15 @@ class FastLocalRouterTest {
     }
 
     @Test
-    fun routesOpenAppAndWebSearch() {
+    fun routesOpenAppAndDefersSearchQueriesToModel() {
         val openApp = router.tryRoute("Mở ứng dụng YouTube")
         assertEquals("open_app", openApp?.toolName)
         assertEquals("youtube", openApp?.args?.get("query")?.jsonPrimitive?.content)
 
-        val search = router.tryRoute("Tìm kiếm thời tiết Hà Nội")
-        assertEquals("web_search", search?.toolName)
-        assertEquals("thời tiết hà nội", search?.args?.get("query")?.jsonPrimitive?.content)
+        assertNull(router.tryRoute("Tìm kiếm thời tiết Hà Nội"))
+        assertNull(router.tryRoute("Tìm trên mạng giá vàng hôm nay"))
+        assertNull(router.tryRoute("Google cách nấu phở bò"))
+        assertNull(router.tryRoute("Search Kotlin coroutines"))
     }
 
     @Test

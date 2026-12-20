@@ -1,6 +1,7 @@
 package com.shanchi.assistant.execution.tools
 
 import com.shanchi.assistant.brain.AppCatalog
+import com.shanchi.assistant.brain.llm.ModelSearchService
 import com.shanchi.assistant.core.model.RiskLevel
 import com.shanchi.assistant.core.model.ToolResult
 import com.shanchi.assistant.execution.AssistantTool
@@ -21,7 +22,8 @@ object CoreTools {
     fun createAll(
         appCatalog: AppCatalog,
         intentExecutor: IntentExecutor,
-        systemExecutor: SystemControlExecutor
+        systemExecutor: SystemControlExecutor,
+        modelSearchService: ModelSearchService
     ): List<AssistantTool> = listOf(
         OpenAppTool(appCatalog),
         SetAlarmTool(intentExecutor),
@@ -30,7 +32,7 @@ object CoreTools {
         SetBrightnessTool(systemExecutor),
         ToggleFlashlightTool(systemExecutor),
         OpenSettingsPanelTool(intentExecutor),
-        WebSearchTool(intentExecutor),
+        WebSearchTool(modelSearchService),
         DialPhoneTool(intentExecutor),
         DraftSmsTool(intentExecutor),
         GlobalActionTool(),
@@ -279,29 +281,25 @@ object CoreTools {
         }
     }
 
-    private class WebSearchTool(private val intentExecutor: IntentExecutor) : AssistantTool {
+    private class WebSearchTool(private val modelSearchService: ModelSearchService) : AssistantTool {
         override val name = "web_search"
-        override val description = "Tìm kiếm thông tin trên mạng bằng trình duyệt hoặc công cụ tìm kiếm."
+        override val description =
+            "Tra cứu và tổng hợp thông tin trực tiếp từ mô hình AI (không mở trình duyệt) để trả lời ngay cho người dùng."
         override val defaultRiskLevel = RiskLevel.LOW
         override val parametersSchema = buildJsonObject {
             put("type", "object")
             put("properties", buildJsonObject {
                 put("query", buildJsonObject {
                     put("type", "string")
-                    put("description", "Từ khóa cần tìm kiếm.")
+                    put("description", "Câu hỏi hoặc từ khóa thông tin cần tra cứu.")
                 })
             })
             put("required", buildJsonArray { add(kotlinx.serialization.json.JsonPrimitive("query")) })
         }
 
         override suspend fun execute(args: JsonObject): ToolResult {
-            val query = args.str("query") ?: return ToolResult(name, false, "Thiếu từ khóa tìm kiếm.")
-            val outcome = intentExecutor.webSearchDetailed(query)
-            return when {
-                outcome.launched -> ToolResult(name, true, "Đang tìm kiếm '$query'.")
-                outcome.userMessage != null -> ToolResult(name, false, outcome.userMessage)
-                else -> ToolResult(name, false, "Không mở được công cụ tìm kiếm.")
-            }
+            val query = args.str("query") ?: return ToolResult(name, false, "Thiếu từ khóa cần tra cứu.")
+            return modelSearchService.search(query, toolName = name)
         }
     }
 

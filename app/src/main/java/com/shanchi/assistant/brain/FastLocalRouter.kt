@@ -14,7 +14,6 @@ class FastLocalRouter {
     private val compoundMarkers = listOf(" roi ", " sau do ", " xong ", " va mo ", " va bat ", " va tat ", " then ", " and then ")
 
     fun tryRoute(rawTranscript: String): ToolCall? {
-        val originalNormalized = VietnameseTextNormalizer.normalize(rawTranscript)
         val ascii = VietnameseTextNormalizer.stripDiacritics(rawTranscript)
         if (ascii.isBlank()) return null
 
@@ -64,17 +63,7 @@ class FastLocalRouter {
             }
         }
 
-        // 8. Web search (explicit)
-        Regex("^(tim kiem|tim tren mang|google|search)\\s+(.+)$").find(ascii)?.let {
-            val query = originalNormalized
-                .replace(Regex("^(tìm kiếm|tim kiem|tìm trên mạng|tim tren mang|google|search)\\s+"), "")
-                .trim()
-            if (query.isNotBlank()) {
-                return localCall("web_search", buildJsonObject { put("query", query) })
-            }
-        }
-
-        // 9. Simple open app ("mở youtube", "mở app zalo", "open settings")
+        // 8. Simple open app ("mở youtube", "mở app zalo", "open settings")
         Regex("^(mo|bat|chay|open|launch)\\s+(ung dung\\s+|app\\s+)?(.+)$").find(ascii)?.let { match ->
             val appQuery = match.groupValues[3].trim()
             if (appQuery.isNotBlank() && appQuery.split(" ").size <= 4) {
