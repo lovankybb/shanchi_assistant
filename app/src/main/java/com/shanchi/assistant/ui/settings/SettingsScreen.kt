@@ -91,6 +91,8 @@ import com.shanchi.assistant.ui.permissions.PermissionsChecklistCard
 import com.shanchi.assistant.ui.theme.ShanchiColors
 import com.shanchi.assistant.voice.SpeechServiceInfo
 import com.shanchi.assistant.voice.wakeword.ModelInstallState
+import com.shanchi.assistant.voice.wakeword.WakeCalibrationSummary
+import com.shanchi.assistant.voice.wakeword.WakeWordCalibrationManager
 import com.shanchi.assistant.voice.wakeword.WakeWordController
 import com.shanchi.assistant.voice.wakeword.WakeWordModelLang
 import kotlinx.coroutines.launch
@@ -136,7 +138,10 @@ fun SettingsScreen(
     onClearConversationMemory: () -> Unit,
     onToggleTtsEnabled: (Boolean) -> Unit,
     onTestTts: suspend (AssistantConfig) -> Result<String>,
-    onSave: suspend (AssistantConfig) -> Result<String>
+    onSave: suspend (AssistantConfig) -> Result<String>,
+    calibrationManager: WakeWordCalibrationManager? = null,
+    onApplyWakeCalibration: suspend (WakeCalibrationSummary) -> Unit = {},
+    onResetWakeCalibration: suspend () -> Unit = {}
 ) {
     val scope = rememberCoroutineScope()
     var providerType by remember { mutableStateOf(config.providerType) }
@@ -170,6 +175,7 @@ fun SettingsScreen(
     var ttsTestStatus by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
     var testingTts by remember { mutableStateOf(false) }
     var activeSection by remember { mutableStateOf<SettingsSection?>(null) }
+    var showCalibrationDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(resetToRootKey) {
         if (resetToRootKey > 0) {
@@ -318,7 +324,10 @@ fun SettingsScreen(
                 bubbleStyle = bubbleStyle,
                 conversationMemoryEnabled = conversationMemoryEnabled,
                 memorySessionTimeout = memorySessionTimeout,
-                continuousFollowUpEnabled = continuousFollowUpEnabled
+                continuousFollowUpEnabled = continuousFollowUpEnabled,
+                customVnWakeVariants = config.customVnWakeVariants,
+                customEnWakeVariants = config.customEnWakeVariants,
+                wakeMinAudioPeak = config.wakeMinAudioPeak
             )
             scope.launch {
                 val result = onSave(nextConfig)
@@ -374,6 +383,17 @@ fun SettingsScreen(
                     Text("Đóng")
                 }
             }
+        )
+    }
+
+    if (showCalibrationDialog && calibrationManager != null) {
+        WakeCalibrationDialog(
+            calibrationManager = calibrationManager,
+            config = config,
+            modelInstallStates = modelInstallStates,
+            onApplyOptimization = onApplyWakeCalibration,
+            onResetCalibration = onResetWakeCalibration,
+            onDismiss = { showCalibrationDialog = false }
         )
     }
 
@@ -559,6 +579,49 @@ fun SettingsScreen(
                                             onCancel = { onCancelDownload(lang) },
                                             onDelete = { onDeleteModel(lang) }
                                         )
+                                    }
+
+                                    if (calibrationManager != null) {
+                                        HorizontalDivider(color = ShanchiColors.BorderSoft)
+                                        val customCount = config.customVnWakeVariants.size + config.customEnWakeVariants.size
+                                        Column(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = "Hiệu chỉnh độ nhạy bằng giọng của bạn",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = ShanchiColors.TextSecondary
+                                            )
+                                            Text(
+                                                text = if (customCount > 0 || config.wakeMinAudioPeak != AssistantConfig.DEFAULT_WAKE_MIN_AUDIO_PEAK) {
+                                                    "Đang áp dụng $customCount biến thể học được • minAudioPeak=${config.wakeMinAudioPeak}"
+                                                } else {
+                                                    "Thu 10 lần \"Trợ lý đâu\" & 10 lần \"Hey assistant\" để tối ưu biến thể nhận diện."
+                                                },
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = ShanchiColors.TextSecondary
+                                            )
+                                            OutlinedButton(
+                                                onClick = {
+                                                    if (!permissionStatus.recordAudio) {
+                                                        onRequestAudio()
+                                                    } else {
+                                                        showCalibrationDialog = true
+                                                    }
+                                                },
+                                                shape = RoundedCornerShape(50),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Text(
+                                                    if (permissionStatus.recordAudio) {
+                                                        "Hiệu chỉnh Wake Word (10x mỗi câu)"
+                                                    } else {
+                                                        "Cấp quyền micro để hiệu chỉnh Wake Word"
+                                                    }
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }

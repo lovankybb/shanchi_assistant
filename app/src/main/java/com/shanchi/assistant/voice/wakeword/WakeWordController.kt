@@ -74,6 +74,9 @@ class WakeWordController(
     private var manualPause: Boolean = false
 
     @Volatile
+    private var calibrationActive: Boolean = false
+
+    @Volatile
     private var isTriggering: Boolean = false
 
     @Volatile
@@ -188,6 +191,21 @@ class WakeWordController(
         }
     }
 
+    suspend fun pauseForCalibration() {
+        calibrationActive = true
+        controllerMutex.withLock {
+            engine.stopAndRelease()
+            if (!released) {
+                reconcileLocked()
+            }
+        }
+    }
+
+    fun resumeAfterCalibration() {
+        calibrationActive = false
+        requestReconcile()
+    }
+
     fun cancelPendingWake() {
         wakeTriggerCancelled = true
     }
@@ -252,7 +270,7 @@ class WakeWordController(
             return
         }
 
-        if (manualPause || !isAssistantReadyForWake()) {
+        if (manualPause || calibrationActive || !isAssistantReadyForWake()) {
             engine.stopAndRelease()
             _state.value = WakeWordState.PausedForAssistant
             return
@@ -279,7 +297,11 @@ class WakeWordController(
             }
         }
 
-        if (engine.isRunningFor(modelDirs, phrases)) {
+        val extraVn = config.customVnWakeVariants
+        val extraEn = config.customEnWakeVariants
+        val minPeak = config.wakeMinAudioPeak.toDouble()
+
+        if (engine.isRunningFor(modelDirs, phrases, extraVn, extraEn, minPeak)) {
             _state.value = WakeWordState.Listening(phrases)
             return
         }
@@ -288,6 +310,9 @@ class WakeWordController(
         engine.start(
             modelDirs = modelDirs,
             phrases = phrases,
+            extraVnVariants = extraVn,
+            extraEnVariants = extraEn,
+            minAudioPeak = minPeak,
             onWakeDetected = { phrase -> handleWakeDetected(phrase) },
             onError = { message -> handleEngineError(message) }
         )
@@ -310,7 +335,7 @@ class WakeWordController(
             return
         }
 
-        if (engine.isRunningFor(modelDirs, phrases)) {
+        if (engine.isRunningFor(modelDirs, phrases, extraVn, extraEn, minPeak)) {
             _state.value = WakeWordState.Listening(phrases)
         }
     }
@@ -323,7 +348,7 @@ class WakeWordController(
             modelManager.missingLangs(config.wakeWordModelMode).isNotEmpty() ->
                 WakeWordState.ModelMissing(modelManager.missingLangs(config.wakeWordModelMode))
             !hasActiveListeningSurface() -> WakeWordState.Disabled
-            manualPause || !isAssistantReadyForWake() -> WakeWordState.PausedForAssistant
+            manualPause || calibrationActive || !isAssistantReadyForWake() -> WakeWordState.PausedForAssistant
             else -> WakeWordState.Disabled
         }
     }
@@ -389,6 +414,7 @@ class WakeWordController(
             modelManager.missingLangs(config.wakeWordModelMode).isEmpty() &&
             hasActiveListeningSurface() &&
             !manualPause &&
+            !calibrationActive &&
             isAssistantReadyForWake() &&
             activeEngineError == null
     }

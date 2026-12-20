@@ -432,6 +432,25 @@ class MainActivity : ComponentActivity() {
                                         }
                                         "Cài đặt mới đã được lưu và áp dụng."
                                     }
+                                },
+                                calibrationManager = container.wakeWordCalibrationManager,
+                                onApplyWakeCalibration = { summary ->
+                                    container.settingsRepository.updateConfig { cur ->
+                                        cur.copy(
+                                            customVnWakeVariants = summary.suggestedVnVariants,
+                                            customEnWakeVariants = summary.suggestedEnVariants,
+                                            wakeMinAudioPeak = summary.recommendedMinPeak
+                                        )
+                                    }
+                                },
+                                onResetWakeCalibration = {
+                                    container.settingsRepository.updateConfig { cur ->
+                                        cur.copy(
+                                            customVnWakeVariants = emptyList(),
+                                            customEnWakeVariants = emptyList(),
+                                            wakeMinAudioPeak = AssistantConfig.DEFAULT_WAKE_MIN_AUDIO_PEAK
+                                        )
+                                    }
                                 }
                             )
                         }

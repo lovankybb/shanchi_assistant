@@ -301,4 +301,81 @@ class WakePhraseMatcherTest {
         val partialNoMetadata = """{"partial": "trợ lý đâu"}"""
         assertEquals(false, WakePhraseMatcher.verifyTroLyDau(partialNoMetadata, isFinal = false).matched)
     }
+
+    @Test
+    fun sanitizeLearnedVariantsFiltersUnsafeOrAlreadyCoveredPhrases() {
+        val vn = WakePhraseMatcher.sanitizeLearnedVariants(
+            isEnglish = false,
+            rawSamples = listOf(
+                "[unk]",
+                "đâu",
+                "trợ lý đâu",
+                "trợ lý đông",
+                "Trợ lý đông",
+                "tớ đi đâu",
+                "alo [unk] trợ lý đông"
+            )
+        )
+        assertEquals(listOf("trợ lý đông", "tớ đi đâu", "alo trợ lý đông"), vn)
+
+        val en = WakePhraseMatcher.sanitizeLearnedVariants(
+            isEnglish = true,
+            rawSamples = listOf(
+                "hey",
+                "hey assistant",
+                "hi assistant",
+                "hey a system",
+                "hi assistant"
+            )
+        )
+        assertEquals(listOf("hi assistant", "hey a system"), en)
+    }
+
+    @Test
+    fun verifyMethodsAcceptLearnedExtraCandidatesAndBuildValidGrammar() {
+        val vnExtraJson = """
+            {
+              "result": [
+                {"conf": 0.85, "start": 0.20, "end": 0.42, "word": "trợ"},
+                {"conf": 0.82, "start": 0.45, "end": 0.65, "word": "lý"},
+                {"conf": 0.88, "start": 0.68, "end": 0.92, "word": "đông"}
+              ],
+              "text": "trợ lý đông"
+            }
+        """.trimIndent()
+        assertEquals(false, WakePhraseMatcher.verifyTroLyDau(vnExtraJson, isFinal = true).matched)
+        assertEquals(
+            true,
+            WakePhraseMatcher.verifyTroLyDau(
+                vnExtraJson,
+                isFinal = true,
+                extraCandidates = listOf("trợ lý đông")
+            ).matched
+        )
+
+        val enExtraJson = """
+            {
+              "result": [
+                {"conf": 0.85, "start": 0.20, "end": 0.40, "word": "hi"},
+                {"conf": 0.86, "start": 0.44, "end": 0.90, "word": "assistant"}
+              ],
+              "text": "hi assistant"
+            }
+        """.trimIndent()
+        assertEquals(false, WakePhraseMatcher.verifyHeyAssistant(enExtraJson, isFinal = true).matched)
+        assertEquals(
+            true,
+            WakePhraseMatcher.verifyHeyAssistant(
+                enExtraJson,
+                isFinal = true,
+                extraCandidates = listOf("hi assistant")
+            ).matched
+        )
+
+        val grammar = WakePhraseMatcher.buildGrammarJson(
+            baseEntries = listOf("trợ lý đâu"),
+            extraVariants = listOf("trợ lý đông", "trợ lý đâu")
+        )
+        assertEquals("""["trợ lý đâu","trợ lý đông","[unk]"]""", grammar)
+    }
 }

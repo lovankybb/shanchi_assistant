@@ -2,7 +2,9 @@ package com.shanchi.assistant.voice.wakeword
 
 import com.shanchi.assistant.brain.VietnameseTextNormalizer
 import com.shanchi.assistant.core.model.AssistantConfig
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.floatOrNull
 import kotlinx.serialization.json.jsonArray
@@ -72,8 +74,16 @@ object WakePhraseMatcher {
     fun matchFixedWakePhrase(hypothesisText: String): String? =
         matchHypothesis(hypothesisText, FIXED_WAKE_PHRASES)
 
-    fun matchVnTroLyDau(hypothesisText: String): String? {
-        val matched = matchHypothesis(hypothesisText, VN_WAKE_CANDIDATES)
+    fun matchVnTroLyDau(
+        hypothesisText: String,
+        extraCandidates: List<String> = emptyList()
+    ): String? {
+        val candidates = if (extraCandidates.isEmpty()) {
+            VN_WAKE_CANDIDATES
+        } else {
+            (VN_WAKE_CANDIDATES + extraCandidates).distinct()
+        }
+        val matched = matchHypothesis(hypothesisText, candidates)
         return if (matched != null) AssistantConfig.WAKE_PHRASE_VI else null
     }
 
@@ -102,12 +112,18 @@ object WakePhraseMatcher {
     fun verifyHeyAssistant(
         jsonStr: String,
         isFinal: Boolean,
-        mediaPlaying: Boolean = false
+        mediaPlaying: Boolean = false,
+        extraCandidates: List<String> = emptyList()
     ): EnWakeCheckResult {
         val textKey = if (isFinal) "text" else "partial"
         val wordsKey = if (isFinal) "result" else "partial_result"
         val text = extractJsonText(jsonStr, textKey)
-        if (matchHypothesis(text, listOf(AssistantConfig.WAKE_PHRASE_EN)) == null) {
+        val allCandidates = if (extraCandidates.isEmpty()) {
+            listOf(AssistantConfig.WAKE_PHRASE_EN)
+        } else {
+            (listOf(AssistantConfig.WAKE_PHRASE_EN) + extraCandidates).distinct()
+        }
+        if (matchHypothesis(text, allCandidates) == null) {
             return EnWakeCheckResult(false, "text_mismatch")
         }
 
@@ -164,6 +180,22 @@ object WakePhraseMatcher {
             )
         }
 
+        if (extraCandidates.isNotEmpty()) {
+            val extraCheck = verifyPhraseWindows(
+                tokens = tokens,
+                candidates = extraCandidates,
+                isFinal = isFinal,
+                minAvgConf = minConf,
+                minWordConf = if (mediaPlaying) 0.40f else 0.48f,
+                minTotalDur = if (mediaPlaying) 0.24f else 0.28f,
+                maxGap = maxGap
+            )
+            if (extraCheck.matched) return extraCheck
+            if (bestRejection == "pair_not_found") {
+                bestRejection = extraCheck.reason
+            }
+        }
+
         return EnWakeCheckResult(false, bestRejection)
     }
 
@@ -174,12 +206,13 @@ object WakePhraseMatcher {
     fun verifyTroLyDau(
         jsonStr: String,
         isFinal: Boolean,
-        mediaPlaying: Boolean = false
+        mediaPlaying: Boolean = false,
+        extraCandidates: List<String> = emptyList()
     ): EnWakeCheckResult {
         val textKey = if (isFinal) "text" else "partial"
         val wordsKey = if (isFinal) "result" else "partial_result"
         val text = extractJsonText(jsonStr, textKey)
-        if (matchVnTroLyDau(text) == null) {
+        if (matchVnTroLyDau(text, extraCandidates) == null) {
             return EnWakeCheckResult(false, "text_mismatch")
         }
 
@@ -205,47 +238,135 @@ object WakePhraseMatcher {
             else -> PARTIAL_MIN_VN_WORD_CONF
         }
         val minDur = if (mediaPlaying) MIN_VN_PHRASE_DUR_MEDIA_SEC else MIN_VN_PHRASE_DUR_SEC
-
-        var bestRejection = "phrase_tokens_not_found"
-        for (i in 0..tokens.size - 3) {
-            val window = tokens.subList(i, i + 3)
-            val windowText = window.joinToString(" ") { it.word }
-            if (matchVnTroLyDau(windowText) == null) {
-                continue
-            }
-
-            val gap1 = window[1].startSec - window[0].endSec
-            val gap2 = window[2].startSec - window[1].endSec
-            if (gap1 > VN_MAX_WORD_GAP_SEC || gap2 > VN_MAX_WORD_GAP_SEC) {
-                bestRejection = "gap_too_large(gap1=$gap1,gap2=$gap2)"
-                continue
-            }
-
-            val totalDur = (window[2].endSec - window[0].startSec).coerceAtLeast(0f)
-            if (totalDur < minDur) {
-                bestRejection = "phrase_too_short(dur=$totalDur)"
-                continue
-            }
-
-            val minTokenConf = window.minOf { it.conf }
-            if (minTokenConf < minWordConf) {
-                bestRejection = "word_low_conf(minConf=$minTokenConf)"
-                continue
-            }
-
-            val avgConf = window.map { it.conf }.average().toFloat()
-            if (avgConf < minAvgConf) {
-                bestRejection = "avg_low_conf(avgConf=$avgConf)"
-                continue
-            }
-
-            return EnWakeCheckResult(
-                matched = true,
-                reason = "ok(isFinal=$isFinal,avgConf=$avgConf,minConf=$minTokenConf,dur=$totalDur)"
-            )
+        val allCandidates = if (extraCandidates.isEmpty()) {
+            VN_WAKE_CANDIDATES
+        } else {
+            (VN_WAKE_CANDIDATES + extraCandidates).distinct()
         }
 
+        return verifyPhraseWindows(
+            tokens = tokens,
+            candidates = allCandidates,
+            isFinal = isFinal,
+            minAvgConf = minAvgConf,
+            minWordConf = minWordConf,
+            minTotalDur = minDur,
+            maxGap = VN_MAX_WORD_GAP_SEC
+        )
+    }
+
+    private fun verifyPhraseWindows(
+        tokens: List<VoskWordToken>,
+        candidates: List<String>,
+        isFinal: Boolean,
+        minAvgConf: Float,
+        minWordConf: Float,
+        minTotalDur: Float,
+        maxGap: Float
+    ): EnWakeCheckResult {
+        var bestRejection = "phrase_tokens_not_found"
+        val windowSizes = candidates
+            .map { tokenizeNormalized(it).size }
+            .filter { it >= 2 }
+            .distinct()
+            .sortedDescending()
+
+        for (windowSize in windowSizes) {
+            if (tokens.size < windowSize) continue
+            for (i in 0..tokens.size - windowSize) {
+                val window = tokens.subList(i, i + windowSize)
+                val windowText = window.joinToString(" ") { it.word }
+                if (matchHypothesis(windowText, candidates) == null) {
+                    continue
+                }
+
+                var maxWindowGap = 0f
+                for (j in 0 until window.size - 1) {
+                    val gap = window[j + 1].startSec - window[j].endSec
+                    if (gap > maxWindowGap) maxWindowGap = gap
+                }
+                if (maxWindowGap > maxGap) {
+                    bestRejection = "gap_too_large(gap=$maxWindowGap)"
+                    continue
+                }
+
+                val totalDur = (window.last().endSec - window.first().startSec).coerceAtLeast(0f)
+                if (totalDur < minTotalDur) {
+                    bestRejection = "phrase_too_short(dur=$totalDur)"
+                    continue
+                }
+
+                val minTokenConf = window.minOf { it.conf }
+                if (minTokenConf < minWordConf) {
+                    bestRejection = "word_low_conf(minConf=$minTokenConf)"
+                    continue
+                }
+
+                val avgConf = window.map { it.conf }.average().toFloat()
+                if (avgConf < minAvgConf) {
+                    bestRejection = "avg_low_conf(avgConf=$avgConf)"
+                    continue
+                }
+
+                return EnWakeCheckResult(
+                    matched = true,
+                    reason = "ok(isFinal=$isFinal,avgConf=$avgConf,minConf=$minTokenConf,dur=$totalDur)"
+                )
+            }
+        }
         return EnWakeCheckResult(false, bestRejection)
+    }
+
+    /**
+     * Filters free-form Vosk hypotheses collected during calibration down to safe,
+     * multi-word phonetic variants that won't collide with bare single-word noise.
+     */
+    fun sanitizeLearnedVariants(
+        isEnglish: Boolean,
+        rawSamples: List<String>,
+        maxCount: Int = 12
+    ): List<String> {
+        val minTokens = if (isEnglish) 2 else 2
+        val minNormalizedLen = 7
+        val counts = LinkedHashMap<String, Int>()
+        val displayForm = LinkedHashMap<String, String>()
+
+        for (raw in rawSamples) {
+            val cleaned = raw
+                .replace("[unk]", " ")
+                .replace(WHITESPACE_REGEX, " ")
+                .trim()
+            if (cleaned.isBlank()) continue
+            val tokens = tokenizeNormalized(cleaned)
+            if (tokens.size < minTokens || tokens.size > 5) continue
+            val normalizedJoined = tokens.joinToString(" ")
+            if (normalizedJoined.length < minNormalizedLen) continue
+
+            if (isEnglish) {
+                if (matchHypothesis(normalizedJoined, listOf(AssistantConfig.WAKE_PHRASE_EN)) != null) {
+                    continue
+                }
+            } else {
+                if (matchVnTroLyDau(normalizedJoined) != null) {
+                    continue
+                }
+            }
+
+            counts[normalizedJoined] = (counts[normalizedJoined] ?: 0) + 1
+            displayForm.putIfAbsent(normalizedJoined, cleaned.lowercase())
+        }
+
+        return counts.entries
+            .sortedByDescending { it.value }
+            .take(maxCount)
+            .mapNotNull { displayForm[it.key] }
+    }
+
+    fun buildGrammarJson(baseEntries: List<String>, extraVariants: List<String>): String {
+        val merged = (baseEntries.filter { it != "[unk]" } + extraVariants.map { it.trim().lowercase() } + "[unk]")
+            .filter { it.isNotBlank() }
+            .distinct()
+        return Json.encodeToString(merged)
     }
 
     fun extractJsonText(jsonStr: String, key: String): String {

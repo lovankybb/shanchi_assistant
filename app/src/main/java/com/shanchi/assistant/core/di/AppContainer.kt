@@ -23,6 +23,7 @@ import com.shanchi.assistant.voice.HybridTextToSpeechEngine
 import com.shanchi.assistant.voice.SpeechToTextEngine
 import com.shanchi.assistant.voice.wakeword.VoskWakeWordEngine
 import com.shanchi.assistant.voice.wakeword.WakeWordBeepPlayer
+import com.shanchi.assistant.voice.wakeword.WakeWordCalibrationManager
 import com.shanchi.assistant.voice.wakeword.WakeWordController
 import com.shanchi.assistant.voice.wakeword.WakeWordModelManager
 import kotlinx.coroutines.delay
@@ -80,6 +81,9 @@ class AppContainer(context: Context) {
     lateinit var wakeWordController: WakeWordController
         private set
 
+    lateinit var wakeWordCalibrationManager: WakeWordCalibrationManager
+        private set
+
     val orchestrator = AssistantOrchestrator(
         settingsRepository = settingsRepository,
         appCatalog = appCatalog,
@@ -131,6 +135,13 @@ class AppContainer(context: Context) {
             onAcquireAudioFocus = { audioFocusManager.acquire() },
             onReleaseAudioFocus = { audioFocusManager.release() },
             onTriggerCommand = { orchestrator.startVoiceCommandFromWakeWord() }
+        )
+        wakeWordCalibrationManager = WakeWordCalibrationManager(
+            modelManager = wakeWordModelManager,
+            wakeWordEngine = wakeWordEngine,
+            wakeWordController = wakeWordController,
+            audioFocusManager = audioFocusManager,
+            settingsRepository = settingsRepository
         )
     }
 }

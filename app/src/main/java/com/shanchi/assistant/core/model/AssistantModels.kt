@@ -120,7 +120,10 @@ data class AssistantConfig(
     val bubbleStyle: BubbleStyle = BubbleStyle.CORGI,
     val conversationMemoryEnabled: Boolean = true,
     val memorySessionTimeout: MemorySessionTimeout = MemorySessionTimeout.MINUTES_15,
-    val continuousFollowUpEnabled: Boolean = true
+    val continuousFollowUpEnabled: Boolean = true,
+    val customVnWakeVariants: List<String> = emptyList(),
+    val customEnWakeVariants: List<String> = emptyList(),
+    val wakeMinAudioPeak: Int = DEFAULT_WAKE_MIN_AUDIO_PEAK
 ) {
     companion object {
         const val DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
@@ -132,10 +135,12 @@ data class AssistantConfig(
         const val DEFAULT_COMMAND_SILENCE_MS = 1_800L
         const val DEFAULT_COMMAND_MAX_DURATION_MS = 15_000L
         const val DEFAULT_COMMAND_NO_SPEECH_MS = 5_000L
+        const val DEFAULT_WAKE_MIN_AUDIO_PEAK = 250
 
         fun clampSilenceTimeoutMs(value: Long): Long = value.coerceIn(1_000L, 4_000L)
         fun clampMaxDurationMs(value: Long): Long = value.coerceIn(5_000L, 30_000L)
         fun clampNoSpeechTimeoutMs(value: Long): Long = value.coerceIn(3_000L, 10_000L)
+        fun clampWakeMinAudioPeak(value: Int): Int = value.coerceIn(100, 3_000)
 
         fun normalizeGeminiModel(raw: String?): String {
             val trimmed = raw?.trim().orEmpty()

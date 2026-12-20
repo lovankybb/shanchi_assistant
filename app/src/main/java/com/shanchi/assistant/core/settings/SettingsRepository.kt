@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -19,6 +20,8 @@ import com.shanchi.assistant.core.model.WakeWordModelMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 private val Context.shanchiDataStore: DataStore<Preferences> by preferencesDataStore(name = "shanchi_settings")
 
@@ -48,6 +51,9 @@ class SettingsRepository(private val context: Context) {
         val CONVERSATION_MEMORY_ENABLED = booleanPreferencesKey("conversation_memory_enabled")
         val MEMORY_SESSION_TIMEOUT = stringPreferencesKey("memory_session_timeout")
         val CONTINUOUS_FOLLOW_UP_ENABLED = booleanPreferencesKey("continuous_follow_up_enabled")
+        val CUSTOM_VN_WAKE_VARIANTS = stringPreferencesKey("custom_vn_wake_variants")
+        val CUSTOM_EN_WAKE_VARIANTS = stringPreferencesKey("custom_en_wake_variants")
+        val WAKE_MIN_AUDIO_PEAK = intPreferencesKey("wake_min_audio_peak")
     }
 
     val configFlow: Flow<AssistantConfig> = context.shanchiDataStore.data.map { prefs ->
@@ -107,7 +113,12 @@ class SettingsRepository(private val context: Context) {
             bubbleStyle = bubbleStyle,
             conversationMemoryEnabled = prefs[Keys.CONVERSATION_MEMORY_ENABLED] ?: true,
             memorySessionTimeout = memorySessionTimeout,
-            continuousFollowUpEnabled = prefs[Keys.CONTINUOUS_FOLLOW_UP_ENABLED] ?: true
+            continuousFollowUpEnabled = prefs[Keys.CONTINUOUS_FOLLOW_UP_ENABLED] ?: true,
+            customVnWakeVariants = decodeVariants(prefs[Keys.CUSTOM_VN_WAKE_VARIANTS]),
+            customEnWakeVariants = decodeVariants(prefs[Keys.CUSTOM_EN_WAKE_VARIANTS]),
+            wakeMinAudioPeak = AssistantConfig.clampWakeMinAudioPeak(
+                prefs[Keys.WAKE_MIN_AUDIO_PEAK] ?: AssistantConfig.DEFAULT_WAKE_MIN_AUDIO_PEAK
+            )
         )
     }
 
@@ -139,6 +150,23 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.CONVERSATION_MEMORY_ENABLED] = updated.conversationMemoryEnabled
             prefs[Keys.MEMORY_SESSION_TIMEOUT] = updated.memorySessionTimeout.name
             prefs[Keys.CONTINUOUS_FOLLOW_UP_ENABLED] = updated.continuousFollowUpEnabled
+            prefs[Keys.CUSTOM_VN_WAKE_VARIANTS] = encodeVariants(updated.customVnWakeVariants)
+            prefs[Keys.CUSTOM_EN_WAKE_VARIANTS] = encodeVariants(updated.customEnWakeVariants)
+            prefs[Keys.WAKE_MIN_AUDIO_PEAK] = AssistantConfig.clampWakeMinAudioPeak(updated.wakeMinAudioPeak)
         }
+    }
+
+    private fun decodeVariants(raw: String?): List<String> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching { Json.decodeFromString<List<String>>(raw) }
+            .getOrDefault(emptyList())
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+    }
+
+    private fun encodeVariants(variants: List<String>): String {
+        val cleaned = variants.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        return Json.encodeToString(cleaned)
     }
 }

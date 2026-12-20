@@ -57,19 +57,51 @@ class VoskWakeWordEngine(
     private var activePhrases: List<String> = emptyList()
 
     @Volatile
+    private var activeExtraVnVariants: List<String> = emptyList()
+
+    @Volatile
+    private var activeExtraEnVariants: List<String> = emptyList()
+
+    @Volatile
+    private var activeMinAudioPeak: Double = DEFAULT_MIN_WAKE_AUDIO_PEAK
+
+    @Volatile
     private var lastWakeAtMs: Long = 0L
 
     @Volatile
     private var released: Boolean = false
 
-    fun isRunningFor(modelDirs: List<File>, phrases: List<String>): Boolean =
+    fun isRunningFor(
+        modelDirs: List<File>,
+        phrases: List<String>,
+        extraVnVariants: List<String> = emptyList(),
+        extraEnVariants: List<String> = emptyList(),
+        minAudioPeak: Double = DEFAULT_MIN_WAKE_AUDIO_PEAK
+    ): Boolean =
         activeRunning &&
             activeModelPaths == modelDirs.map { it.absolutePath } &&
-            activePhrases == phrases
+            activePhrases == phrases &&
+            activeExtraVnVariants == extraVnVariants &&
+            activeExtraEnVariants == extraEnVariants &&
+            activeMinAudioPeak == minAudioPeak
+
+    suspend fun prepareModels(modelDirs: List<File>): Map<String, Model> =
+        engineMutex.withLock {
+            stopInternalLocked()
+            if (released || modelDirs.isEmpty()) return@withLock emptyMap()
+            val targetPaths = modelDirs.map { it.absolutePath }
+            val models = withContext(Dispatchers.IO) {
+                ensureModelsLoadedLocked(targetPaths)
+            }
+            modelDirs.mapIndexed { idx, dir -> dir.name to models[idx] }.toMap()
+        }
 
     suspend fun start(
         modelDirs: List<File>,
         phrases: List<String>,
+        extraVnVariants: List<String> = emptyList(),
+        extraEnVariants: List<String> = emptyList(),
+        minAudioPeak: Double = DEFAULT_MIN_WAKE_AUDIO_PEAK,
         onWakeDetected: (String) -> Unit,
         onError: (String) -> Unit
     ) {
@@ -112,7 +144,14 @@ class VoskWakeWordEngine(
             try {
                 capture = withContext(Dispatchers.IO) {
                     for (i in models.indices) {
-                        recognizers.add(createRecognizerSlot(models[i], modelDirs[i]))
+                        recognizers.add(
+                            createRecognizerSlot(
+                                model = models[i],
+                                modelDir = modelDirs[i],
+                                extraVnVariants = extraVnVariants,
+                                extraEnVariants = extraEnVariants
+                            )
+                        )
                     }
                     AudioInputHelper.createVoiceAudioRecord(
                         sampleRateHz = SAMPLE_RATE_HZ.toInt(),
@@ -137,6 +176,9 @@ class VoskWakeWordEngine(
             activeCapture = capture
             activeModelPaths = targetPaths
             activePhrases = phrases.toList()
+            activeExtraVnVariants = extraVnVariants.toList()
+            activeExtraEnVariants = extraEnVariants.toList()
+            activeMinAudioPeak = minAudioPeak
             activeRunning = true
 
             readJob = engineScope.launch(Dispatchers.IO) {
@@ -144,6 +186,9 @@ class VoskWakeWordEngine(
                     capture = capture,
                     recognizers = recognizers,
                     phrases = activePhrases,
+                    extraVnVariants = activeExtraVnVariants,
+                    extraEnVariants = activeExtraEnVariants,
+                    minAudioPeak = activeMinAudioPeak,
                     onWakeDetected = onWakeDetected,
                     onError = onError
                 )
@@ -224,6 +269,9 @@ class VoskWakeWordEngine(
         capture: VoiceAudioCapture,
         recognizers: List<RecognizerSlot>,
         phrases: List<String>,
+        extraVnVariants: List<String>,
+        extraEnVariants: List<String>,
+        minAudioPeak: Double,
         onWakeDetected: (String) -> Unit,
         onError: (String) -> Unit
     ) {
@@ -262,12 +310,14 @@ class VoskWakeWordEngine(
                 }
 
                 val mediaPlaying = runCatching { audioManager?.isMusicActive == true }.getOrDefault(false)
-                val audioSufficient = recentAudioPeak >= MIN_WAKE_AUDIO_PEAK
+                val audioSufficient = recentAudioPeak >= minAudioPeak
                 val detected = processAudioChunk(
                     recognizers = recognizers,
                     buffer = buffer,
                     read = read,
                     phrases = phrases,
+                    extraVnVariants = extraVnVariants,
+                    extraEnVariants = extraEnVariants,
                     mediaPlaying = mediaPlaying,
                     audioSufficient = audioSufficient,
                     onPartialChanged = { idx, text ->
@@ -328,6 +378,8 @@ class VoskWakeWordEngine(
         buffer: ShortArray,
         read: Int,
         phrases: List<String>,
+        extraVnVariants: List<String>,
+        extraEnVariants: List<String>,
         mediaPlaying: Boolean,
         audioSufficient: Boolean,
         onPartialChanged: (Int, String) -> Unit
@@ -346,7 +398,8 @@ class VoskWakeWordEngine(
                         val check = WakePhraseMatcher.verifyHeyAssistant(
                             jsonStr = finalJson,
                             isFinal = true,
-                            mediaPlaying = mediaPlaying
+                            mediaPlaying = mediaPlaying,
+                            extraCandidates = extraEnVariants
                         )
                         if (check.reason != "text_mismatch") {
                             Log.i(TAG, "Vosk[$index] EN final check: matched=${check.matched} (${check.reason})")
@@ -358,7 +411,8 @@ class VoskWakeWordEngine(
                         val check = WakePhraseMatcher.verifyTroLyDau(
                             jsonStr = finalJson,
                             isFinal = true,
-                            mediaPlaying = mediaPlaying
+                            mediaPlaying = mediaPlaying,
+                            extraCandidates = extraVnVariants
                         )
                         if (check.reason != "text_mismatch") {
                             Log.i(TAG, "Vosk[$index] VN final check: matched=${check.matched} (${check.reason})")
@@ -380,7 +434,8 @@ class VoskWakeWordEngine(
                     val check = WakePhraseMatcher.verifyHeyAssistant(
                         jsonStr = partialJson,
                         isFinal = false,
-                        mediaPlaying = mediaPlaying
+                        mediaPlaying = mediaPlaying,
+                        extraCandidates = extraEnVariants
                     )
                     if (check.matched && audioSufficient) {
                         Log.i(TAG, "Vosk[$index] EN partial check: matched=true (${check.reason})")
@@ -392,7 +447,8 @@ class VoskWakeWordEngine(
                     val check = WakePhraseMatcher.verifyTroLyDau(
                         jsonStr = partialJson,
                         isFinal = false,
-                        mediaPlaying = mediaPlaying
+                        mediaPlaying = mediaPlaying,
+                        extraCandidates = extraVnVariants
                     )
                     if (check.matched && audioSufficient) {
                         Log.i(TAG, "Vosk[$index] VN partial check: matched=true (${check.reason})")
@@ -411,11 +467,16 @@ class VoskWakeWordEngine(
         val isEnglish: Boolean
     )
 
-    private fun createRecognizerSlot(model: Model, modelDir: File): RecognizerSlot {
+    private fun createRecognizerSlot(
+        model: Model,
+        modelDir: File,
+        extraVnVariants: List<String>,
+        extraEnVariants: List<String>
+    ): RecognizerSlot {
         val isEnglish = modelDir.name == WakeWordModelLang.EN.dirName
         val grammar = when (modelDir.name) {
-            WakeWordModelLang.VN.dirName -> VN_WAKE_GRAMMAR
-            WakeWordModelLang.EN.dirName -> EN_WAKE_GRAMMAR
+            WakeWordModelLang.VN.dirName -> buildVnGrammar(extraVnVariants)
+            WakeWordModelLang.EN.dirName -> buildEnGrammar(extraEnVariants)
             else -> null
         }
         val recognizer = if (grammar != null) {
@@ -442,11 +503,24 @@ class VoskWakeWordEngine(
         private const val SAMPLE_RATE_HZ = 16_000.0f
         private const val CHUNK_SAMPLES = 1_600 // 100ms at 16kHz
         private const val WAKE_COOLDOWN_MS = 2_000L
-        private const val MIN_WAKE_AUDIO_PEAK = 250.0
+        const val DEFAULT_MIN_WAKE_AUDIO_PEAK = 250.0
         private const val PEAK_DECAY_PER_CHUNK = 0.94
-        private const val VN_WAKE_GRAMMAR =
-            """["trợ lý đâu", "chợ lý đâu", "chờ lý đâu", "trở lý đâu", "chở lý đâu", "trợ lý đầu", "chợ lý đầu", "chờ lý đầu", "trở lý đầu", "trợ lý đây", "chợ lý đây", "trợ lý đau", "chợ lý đau", "trợ ly đâu", "chợ ly đâu", "[unk]"]"""
-        private const val EN_WAKE_GRAMMAR =
-            """["hey assistant", "hey there", "hey you", "hello", "hi", "okay", "yes", "no", "thank you", "[unk]"]"""
+
+        val BASE_VN_GRAMMAR_ENTRIES = listOf(
+            "trợ lý đâu", "chợ lý đâu", "chờ lý đâu", "trở lý đâu", "chở lý đâu",
+            "trợ lý đầu", "chợ lý đầu", "chờ lý đầu", "trở lý đầu",
+            "trợ lý đây", "chợ lý đây", "trợ lý đau", "chợ lý đau",
+            "trợ ly đâu", "chợ ly đâu"
+        )
+
+        val BASE_EN_GRAMMAR_ENTRIES = listOf(
+            "hey assistant", "hey there", "hey you", "hello", "hi", "okay", "yes", "no", "thank you"
+        )
+
+        fun buildVnGrammar(extraVariants: List<String> = emptyList()): String =
+            WakePhraseMatcher.buildGrammarJson(BASE_VN_GRAMMAR_ENTRIES, extraVariants)
+
+        fun buildEnGrammar(extraVariants: List<String> = emptyList()): String =
+            WakePhraseMatcher.buildGrammarJson(BASE_EN_GRAMMAR_ENTRIES, extraVariants)
     }
 }
