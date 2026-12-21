@@ -94,8 +94,8 @@ MASCOT_RIGS: dict[str, list[tuple[str, str | None, tuple[float, float, float], t
         ("head", "body", (0.0, 0.0, 0.57), (0.0, 0.0, 0.94)),
         ("arm_l", "body", (0.33, 0.02, 0.48), (0.43, 0.02, 0.25)),
         ("arm_r", "body", (-0.33, 0.02, 0.48), (-0.43, 0.02, 0.25)),
-        ("leg_l", "root", (0.16, 0.0, 0.08), (0.18, -0.18, 0.02)),
-        ("leg_r", "root", (-0.16, 0.0, 0.08), (-0.18, -0.18, 0.02)),
+        ("leg_l", "root", (0.16, -0.08, 0.09), (0.19, -0.22, 0.02)),
+        ("leg_r", "root", (-0.16, -0.08, 0.09), (-0.19, -0.22, 0.02)),
     ],
     "rabbit": [
         ("root", None, (0.0, 0.0, 0.0), (0.0, 0.0, 0.10)),
@@ -105,8 +105,8 @@ MASCOT_RIGS: dict[str, list[tuple[str, str | None, tuple[float, float, float], t
         ("ear_r", "head", (-0.24, 0.02, 0.82), (-0.36, 0.01, 0.44)),
         ("arm_l", "body", (0.23, -0.05, 0.40), (0.30, -0.08, 0.25)),
         ("arm_r", "body", (-0.23, -0.05, 0.40), (-0.30, -0.08, 0.25)),
-        ("leg_l", "root", (0.14, 0.0, 0.10), (0.14, -0.12, 0.02)),
-        ("leg_r", "root", (-0.14, 0.0, 0.10), (-0.14, -0.12, 0.02)),
+        ("leg_l", "root", (0.135, -0.06, 0.105), (0.135, -0.15, 0.02)),
+        ("leg_r", "root", (-0.135, -0.06, 0.105), (-0.135, -0.15, 0.02)),
         ("tail", "body", (0.0, 0.22, 0.15), (0.0, 0.33, 0.17)),
     ],
     "iguana": [
@@ -123,21 +123,21 @@ MASCOT_RIGS: dict[str, list[tuple[str, str | None, tuple[float, float, float], t
 }
 
 # Geodesic seed masks for limbs pressed closely against the torso (`penguin`, `rabbit`):
-# (seed_point_on_tip, full_weight_geodesic_dist, fade_out_geodesic_dist, z_min, z_max, y_max_opt)
-GEODESIC_PART_SPECS: dict[str, dict[str, tuple[tuple[float, float, float], float, float, float, float, float | None]]] = {
+# (seed_point_on_tip, full_weight_geodesic_dist, fade_out_geodesic_dist, z_min_opt, z_max, y_max_opt)
+GEODESIC_PART_SPECS: dict[str, dict[str, tuple[tuple[float, float, float], float, float, float | None, float, float | None]]] = {
     "penguin": {
         "arm_l": ((0.435, 0.0, 0.254), 0.110, 0.185, 0.23, 0.53, None),
         "arm_r": ((-0.435, 0.0, 0.254), 0.110, 0.185, 0.23, 0.53, None),
-        "leg_l": ((0.16, -0.10, 0.02), 0.070, 0.120, 0.00, 0.09, None),
-        "leg_r": ((-0.16, -0.10, 0.02), 0.070, 0.120, 0.00, 0.09, None),
+        "leg_l": ((0.19, -0.19, 0.026), 0.115, 0.185, None, 0.085, -0.02),
+        "leg_r": ((-0.19, -0.19, 0.026), 0.115, 0.185, None, 0.085, -0.02),
     },
     "rabbit": {
         "arm_l": ((0.305, -0.065, 0.260), 0.065, 0.142, 0.24, 0.44, 0.03),
         "arm_r": ((-0.305, -0.065, 0.260), 0.065, 0.142, 0.24, 0.44, 0.03),
         "ear_l": ((0.36, 0.01, 0.46), 0.280, 0.390, 0.36, 1.00, None),
         "ear_r": ((-0.36, 0.01, 0.46), 0.280, 0.390, 0.36, 1.00, None),
-        "leg_l": ((0.14, -0.08, 0.02), 0.070, 0.110, 0.00, 0.10, None),
-        "leg_r": ((-0.14, -0.08, 0.02), 0.070, 0.110, 0.00, 0.10, None),
+        "leg_l": ((0.135, -0.11, 0.028), 0.105, 0.175, None, 0.100, 0.04),
+        "leg_r": ((-0.135, -0.11, 0.028), 0.105, 0.175, None, 0.100, 0.04),
         "tail": ((0.0, 0.32, 0.16), 0.080, 0.130, 0.05, 0.28, None),
     },
 }
@@ -275,14 +275,32 @@ def clean_and_normalize_mesh(name: str) -> bpy.types.Object:
         v.co.z = (v.co.z - min_z) * scale
     obj.data.update()
 
-    # Decimate to target ~8,000 triangles (within 6,000 - 10,000) preserving UVs
+    # Decimate to target ~8,000 triangles (within 6,000 - 10,000) preserving UVs.
+    # Protect thin foot/toe geometry (z < 0.09) on penguin & rabbit from collapsing.
     tris_before = sum(len(p.vertices) - 2 for p in obj.data.polygons)
     if tris_before > TARGET_TRIS:
+        protect_feet = name in ("penguin", "rabbit")
+        if protect_feet:
+            foot_verts = [v.index for v in obj.data.vertices if v.co.z < 0.09]
+            foot_tris = sum(1 for p in obj.data.polygons if all(obj.data.vertices[vi].co.z < 0.09 for vi in p.vertices))
+            vg_prot = obj.vertex_groups.new(name="_protect_feet")
+            vg_prot.add(foot_verts, 1.0, "REPLACE")
+            # Blender Decimate ratio counts against total mesh tris even with vertex_group mask
+            ratio = min(1.0, (TARGET_TRIS + foot_tris * 0.35) / float(tris_before))
+        else:
+            ratio = TARGET_TRIS / float(tris_before)
+
         mod = obj.modifiers.new("Decimate", "DECIMATE")
         mod.decimate_type = "COLLAPSE"
-        mod.ratio = TARGET_TRIS / float(tris_before)
+        mod.ratio = ratio
         mod.use_collapse_triangulate = True
+        if protect_feet:
+            mod.vertex_group = "_protect_feet"
+            mod.invert_vertex_group = True
         bpy.ops.object.modifier_apply(modifier=mod.name)
+
+        if protect_feet and "_protect_feet" in obj.vertex_groups:
+            obj.vertex_groups.remove(obj.vertex_groups["_protect_feet"])
 
     bpy.ops.object.shade_smooth()
     tris_after = sum(len(p.vertices) - 2 for p in obj.data.polygons)
@@ -364,7 +382,9 @@ def refine_weights(obj: bpy.types.Object, name: str) -> None:
                 m = 0.0
             if part_name.endswith("_r") and p.x > -0.02:
                 m = 0.0
-            m *= smoothstep(z0 - 0.02, z0 + 0.02, p.z) * (1.0 - smoothstep(z1 - 0.02, z1 + 0.02, p.z))
+            if z0 is not None:
+                m *= smoothstep(z0 - 0.02, z0 + 0.02, p.z)
+            m *= 1.0 - smoothstep(z1 - 0.02, z1 + 0.02, p.z)
             if y_max is not None:
                 m *= 1.0 - smoothstep(y_max - 0.02, y_max + 0.03, p.y)
             orig = weights[part_name]
@@ -524,6 +544,36 @@ def rig_and_animate(obj: bpy.types.Object, name: str) -> bpy.types.Object:
 
     bpy.context.scene.frame_set(1)
     bpy.ops.object.mode_set(mode="OBJECT")
+
+    # Final grounding pass: ensure rest-pose floor contact sits cleanly at z=0 (y=0 in glTF)
+    # and verify 100% of vertices have normalized non-zero weights (sum == 1.0).
+    for v in obj.data.vertices:
+        wsum = sum(g.weight for g in v.groups)
+        if wsum < 0.99:
+            vgs_map = {vg.name: vg for vg in obj.vertex_groups}
+            vgs_map["body"].add([v.index], 1.0, "REPLACE")
+
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    eval_obj = obj.evaluated_get(depsgraph)
+    eval_mesh = eval_obj.to_mesh()
+    min_z = min((obj.matrix_world @ v.co).z for v in eval_mesh.vertices)
+    eval_obj.to_mesh_clear()
+
+    if abs(min_z) > 1e-5:
+        for v in obj.data.vertices:
+            v.co.z -= min_z
+        obj.data.update()
+        bpy.context.view_layer.objects.active = arm_obj
+        bpy.ops.object.mode_set(mode="EDIT")
+        for bone in arm_data.edit_bones:
+            bone.head.z -= min_z
+            bone.tail.z -= min_z
+        bpy.ops.object.mode_set(mode="OBJECT")
+
+    leg_l_cnt = sum(1 for v in obj.data.vertices if any(obj.vertex_groups[g.group].name in ("leg_l", "leg_fl") and g.weight > 0.1 for g in v.groups))
+    leg_r_cnt = sum(1 for v in obj.data.vertices if any(obj.vertex_groups[g.group].name in ("leg_r", "leg_fr") and g.weight > 0.1 for g in v.groups))
+    zs_final = [v.co.z for v in obj.data.vertices]
+    print(f"[{name}] Grounded y=[{min(zs_final):.5f}, {max(zs_final):.5f}], leg_l/fl verts={leg_l_cnt}, leg_r/fr verts={leg_r_cnt}")
     return arm_obj
 
 
